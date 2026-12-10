@@ -1,0 +1,23 @@
+# Agentic-Brain — Agent Manifest (llms.txt)
+
+Centralized multi-project persistent memory vault in Obsidian (`<VAULT_PATH>`).
+Goal: eliminate cross-session amnesia and minimize token usage via **Progressive Disclosure** (3-layer on-demand reading).
+
+## Golden Rule (Token Efficiency)
+NEVER scan the entire vault, NEVER create a local `agentic-brain/` folder inside project repositories, and NEVER create `.git/` inside a cloud-synced vault. Load context in 3 layers using the `agentic-brain` v2 MCP server (`brain_index`, `brain_read`, `brain_search`, `brain_write`):
+- **Layer 0 (Discovery & Health):** `brain_index` (reads `_INDEX.md`) to find the project `<slug>`; `brain_index(mode="lint")` audits line budgets, broken wikilinks, unindexed projects, missing frontmatter, stale projects, and orphan notes.
+- **Layer 1 (Project Bootstrap):** `brain_read(bootstrap_project="<slug>")` loads `00-MOC.md` + `01-Active-Context.md` in one call with `hash:<8chars>`.
+- **Layer 2 (On Demand):** `brain_search` (BM25 ranking + `tag` filter) first; then `brain_read` with `[[wikilinks]]`, `outline=true`, `section`, `start_line`/`end_line`, `max_chars` (default 12000), or `with_links=true` (outgoing/backlinks).
+- **Safe Writes:** `brain_write` (`overwrite`, `append`, `patch` via atomic write) with `expected_hash`, `touch_updated=true`, and automatic secret blocking.
+
+## Vault Map
+- `_INDEX.md` — Active project catalog, status, and local paths.
+- `00-System/Protocol.md` — Rules for project creation, updates, compaction, MCP v2, external Git, and security.
+- `00-System/Templates/` — Standard note templates with YAML frontmatter.
+- `01-Projects/<slug>/` — Isolated context per project.
+- `02-Knowledge/` — Reusable cross-project knowledge (`Preferences.md`, `Patterns/`, `Stack/`).
+- `03-Archive/` — Completed or paused projects (excluded from default search).
+
+## Versioning & Security
+- **External Git:** keep Git history outside cloud sync (`<EXTERNAL_GIT_DIR>`) using `brain-snapshot.ps1` / `brain-snapshot.sh` (`init|status|diff|log|commit`).
+- **ZERO SECRETS:** never store passwords, tokens, API keys, JWTs, private keys, cookies, or `.env` values in this vault.

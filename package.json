@@ -1,0 +1,37 @@
+{
+  "name": "agent-brain-mcp",
+  "version": "2.0.0",
+  "description": "Zero-dependency MCP server and Obsidian vault protocol for multi-project AI agent memory with 3-layer progressive disclosure.",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/flameuss/agentic-brain.git"
+  },
+  "homepage": "https://github.com/flameuss/agentic-brain#readme",
+  "bugs": {
+    "url": "https://github.com/flameuss/agentic-brain/issues"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "bin": {
+    "agent-brain-mcp": "./src/server.mjs",
+    "agent-brain-init": "./scripts/init-vault.mjs"
+  },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --test tests/server.test.mjs",
+    "init-vault": "node scripts/init-vault.mjs"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "obsidian",
+    "ai-agents",
+    "memory-bank",
+    "second-brain",
+    "progressive-disclosure",
+    "bm25"
+  ]
+}
