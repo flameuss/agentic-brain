@@ -25,6 +25,20 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const SERVER_PATH = path.resolve(__dirname, "..", "src", "server.mjs");
 const INIT_VAULT_SCRIPT = path.resolve(__dirname, "..", "scripts", "init-vault.mjs");
+const ANTIGRAVITY_GUARD_HOOK = path.resolve(
+  __dirname,
+  "..",
+  "templates",
+  "hooks",
+  "antigravity-read-guard.cjs"
+);
+const CLAUDE_GUARD_HOOK = path.resolve(
+  __dirname,
+  "..",
+  "templates",
+  "hooks",
+  "claude-read-guard.cjs"
+);
 
 function makeTempDir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -1331,5 +1345,130 @@ describe("scripts/init-vault.mjs", () => {
       !fs.readFileSync(path.join(tmpVault, "_INDEX.md"), "utf8").includes(customMarker),
       "Expected existing file to be overwritten with --force"
     );
+  });
+});
+
+describe("templates/hooks (PreToolUse token guard)", () => {
+  let tmpRoot;
+  let outsideFile;
+  let smallVaultFile;
+  let bigVaultFile;
+  let customVaultDir;
+  let customBigFile;
+
+  before(() => {
+    tmpRoot = makeTempDir("ab-hooks-");
+    outsideFile = writeRel(tmpRoot, "outside/big-note.md", "x".repeat(20 * 1024));
+    smallVaultFile = writeRel(tmpRoot, "Agentic-Brain/01-Projects/demo/small.md", "# Small\n");
+    bigVaultFile = writeRel(
+      tmpRoot,
+      "Agentic-Brain/01-Projects/demo/big.md",
+      "line\n".repeat(4000) // ~20 KB
+    );
+    customVaultDir = path.join(tmpRoot, "CustomKnowledgeBase");
+    customBigFile = writeRel(
+      tmpRoot,
+      "CustomKnowledgeBase/01-Projects/demo/big.md",
+      "line\n".repeat(4000)
+    );
+  });
+
+  after(() => {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  });
+
+  function runHook(hookPath, payload, extraEnv = {}) {
+    const input = typeof payload === "string" ? payload : JSON.stringify(payload);
+    return spawnSync(process.execPath, [hookPath], {
+      input,
+      encoding: "utf8",
+      env: { ...process.env, AGENTIC_BRAIN_VAULT: "", ...extraEnv },
+    });
+  }
+
+  it("antigravity-read-guard emits explicit allow outside vault and on small/bounded vault reads", () => {
+    const outsideRes = runHook(ANTIGRAVITY_GUARD_HOOK, {
+      toolCall: { name: "read_file", args: { Path: outsideFile } },
+    });
+    assert.equal(outsideRes.status, 0);
+    assert.deepEqual(JSON.parse(outsideRes.stdout.trim()), { decision: "allow" });
+
+    const smallRes = runHook(ANTIGRAVITY_GUARD_HOOK, {
+      toolCall: { name: "read_file", args: { Path: smallVaultFile } },
+    });
+    assert.equal(smallRes.status, 0);
+    assert.deepEqual(JSON.parse(smallRes.stdout.trim()), { decision: "allow" });
+
+    const boundedRes = runHook(ANTIGRAVITY_GUARD_HOOK, {
+      toolCall: {
+        name: "view_file",
+        args: { AbsolutePath: bigVaultFile, StartLine: 1, EndLine: 150 },
+      },
+    });
+    assert.equal(boundedRes.status, 0);
+    assert.deepEqual(JSON.parse(boundedRes.stdout.trim()), { decision: "allow" });
+  });
+
+  it("antigravity-read-guard denies unbounded or oversized-range reads on >15 KB vault notes", () => {
+    const unboundedRes = runHook(ANTIGRAVITY_GUARD_HOOK, {
+      toolCall: { name: "read_file", args: { Path: bigVaultFile } },
+    });
+    assert.equal(unboundedRes.status, 0);
+    const out = JSON.parse(unboundedRes.stdout.trim());
+    assert.equal(out.decision, "deny");
+    assert.match(out.reason, /Token Guard/);
+
+    const overBoundRes = runHook(ANTIGRAVITY_GUARD_HOOK, {
+      toolCall: {
+        name: "read_file",
+        args: { Path: bigVaultFile, StartLine: 1, EndLine: 200 },
+      },
+    });
+    assert.equal(overBoundRes.status, 0);
+    assert.equal(JSON.parse(overBoundRes.stdout.trim()).decision, "deny");
+  });
+
+  it("antigravity-read-guard honors AGENTIC_BRAIN_VAULT and fails open with explicit allow", () => {
+    const customDeny = runHook(
+      ANTIGRAVITY_GUARD_HOOK,
+      { toolCall: { name: "read_file", args: { Path: customBigFile } } },
+      { AGENTIC_BRAIN_VAULT: customVaultDir }
+    );
+    assert.equal(customDeny.status, 0);
+    assert.equal(JSON.parse(customDeny.stdout.trim()).decision, "deny");
+
+    const malformedRes = runHook(ANTIGRAVITY_GUARD_HOOK, "{bad-json");
+    assert.equal(malformedRes.status, 0);
+    assert.deepEqual(JSON.parse(malformedRes.stdout.trim()), { decision: "allow" });
+
+    const emptyRes = runHook(ANTIGRAVITY_GUARD_HOOK, "");
+    assert.equal(emptyRes.status, 0);
+    assert.deepEqual(JSON.parse(emptyRes.stdout.trim()), { decision: "allow" });
+  });
+
+  it("claude-read-guard denies >15 KB unbounded vault reads and allows outside/bounded reads", () => {
+    const outsideRes = runHook(CLAUDE_GUARD_HOOK, {
+      tool_name: "Read",
+      tool_input: { file_path: outsideFile },
+    });
+    assert.equal(outsideRes.status, 0);
+    assert.equal(outsideRes.stdout.trim(), "");
+
+    const boundedRes = runHook(CLAUDE_GUARD_HOOK, {
+      tool_name: "Read",
+      tool_input: { file_path: bigVaultFile, limit: 100 },
+    });
+    assert.equal(boundedRes.status, 0);
+    assert.equal(boundedRes.stdout.trim(), "");
+
+    const denyRes = runHook(CLAUDE_GUARD_HOOK, {
+      tool_name: "Read",
+      tool_input: { file_path: bigVaultFile },
+    });
+    assert.equal(denyRes.status, 0);
+    const parsed = JSON.parse(denyRes.stdout.trim());
+    assert.equal(parsed.hookSpecificOutput.hookEventName, "PreToolUse");
+    assert.equal(parsed.hookSpecificOutput.permissionDecision, "deny");
+    assert.match(parsed.hookSpecificOutput.permissionDecisionReason, /Token Guard/);
   });
 });

@@ -154,6 +154,31 @@ Antes de o Claude Code compactar a janela de contexto, você pode disparar um le
 }
 ```
 
+#### 3.4 Hook `PreToolUse` (Token Guard para notas > 15 KB)
+
+Para impedir que leituras brutas (`Read`) carreguem notas grandes (> 15 KB) inteiras do vault na janela de contexto, copie `templates/hooks/claude-read-guard.cjs` para `~/.claude/hooks/agentic-brain-read-guard.cjs` e adicione `PreToolUse` em `~/.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Read",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$HOME/.claude/hooks/agentic-brain-read-guard.cjs\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+> **Dica:** defina `AGENTIC_BRAIN_VAULT` se a pasta do seu vault não se chamar `Agentic-Brain`; leituras limitadas (`limit <= 150` linhas) continuam permitidas como fallback caso o MCP esteja indisponível.
+
 ### Claude Desktop
 
 Edite o arquivo `claude_desktop_config.json`:
@@ -236,6 +261,34 @@ Conteúdo para qualquer um dos arquivos acima:
   }
 }
 ```
+
+#### 5.2 Hook `PreToolUse` (Token Guard em `~/.gemini/config/hooks.json`)
+
+Copie `templates/hooks/antigravity-read-guard.cjs` para `~/.gemini/config/hooks/agentic-brain-read-guard.cjs` e registre o hook `agentic-brain-token-guard` em `~/.gemini/config/hooks.json`:
+
+```json
+{
+  "agentic-brain-token-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "read_file|view_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ~/.gemini/config/hooks/agentic-brain-read-guard.cjs",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+> **Contrato Antigravity & Windows (`cmd /c`):**
+> - Hooks `PreToolUse` do Antigravity **precisam** retornar `{"decision":"allow"}` ao permitir uma chamada; retornar `{}` faz com que todas as chamadas a `read_file` sejam negadas (`tool call denied by pre-tool hook:`). O template `antigravity-read-guard.cjs` já emite `{"decision":"allow"}` explicitamente.
+> - No Windows, o executor roda via `cmd /c`. Evite colocar aspas duplas ao redor do binário e do script ao mesmo tempo (`"\"C:/.../node.exe\" \"C:/.../hook.cjs\""`), pois o `cmd /c` remove as aspas externas. Prefira `"node C:\\Users\\<seu-usuario>\\.gemini\\config\\hooks\\agentic-brain-read-guard.cjs"` (ou o caminho completo sem aspas quando não houver espaços).
+> - Defina `AGENTIC_BRAIN_VAULT` no ambiente se a pasta do seu vault não se chamar `Agentic-Brain`. Leituras delimitadas (`StartLine`/`EndLine` com até 150 linhas) e todos os arquivos fora do vault são liberados normalmente.
 
 ---
 
