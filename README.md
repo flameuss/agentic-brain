@@ -105,7 +105,7 @@ env = { AGENTIC_BRAIN_VAULT = "/path/to/Agentic-Brain" }
 
 ```bash
 cd ~/agentic-brain && npm test
-# Expected: 40/40 tests passing, 0 failed
+# Expected: all tests passing, 0 failed (71 in v2.5)
 ```
 
 ---
@@ -207,9 +207,18 @@ Rather than adding premature complexity, Agentic-Brain defines **3 clear scaling
 
 | Variable / Argument | Default | Description |
 | :--- | :--- | :--- |
-| `AGENTIC_BRAIN_VAULT` | `~/Agentic-Brain` | Absolute path to the Obsidian/Markdown vault (highest priority). |
-| CLI arg `argv[2]` | `~/Agentic-Brain` | Optional positional vault path: `node src/server.mjs "/path/to/vault"`. |
+| `AGENTIC_BRAIN_VAULT` | — | Vault path (highest priority; **1st**). |
+| CLI arg `argv[2]` | — | Optional positional vault path (**2nd**). |
+| `config.json` | — | `vaultPath`, `externalGitDir`, `repos` (slug → local repo) in `%APPDATA%\agentic-brain\` (Windows) or `$XDG_CONFIG_HOME` / `~/.config/agentic-brain/` (**3rd**). `AGENTIC_BRAIN_CONFIG` overrides the file path. |
+| Fallback | `~/Agentic-Brain` | Used when none of the above is set (**4th**). Server and hooks share the same resolution. |
 | `AGENTIC_BRAIN_GIT_DIR` | `~/.agentic-brain-git` | External Git metadata directory used by `scripts/brain-snapshot.{ps1,sh}` (keeps `.git/` out of Google Drive / OneDrive). |
+
+### What's new in v2.5
+- **Portable config + `scripts/setup.mjs`**: `node scripts/setup.mjs doctor` (vault + origin, Node, double wiring, read-guard alignment, external Git, `.git` inside cloud vaults); `setup` is a dry run, `--apply` is idempotent and backs up first.
+- **Anti-duplication**: `brain_write` creating a *new* note appends up to 3 `similar_existing_pages` (`path`,`title`,`score`) from the same project / `02-Knowledge/`.
+- **Freshness**: frontmatter `expires_at: YYYY-MM-DD` and `status: stale` → lint `expired_notes` / `stale_notes`; search ranks them down (×0.6) and tags `[stale]` / `[expired]`. `source_files` (`path` + `commit`) → lint-only `code_stale`; unresolvable repo/git → separate `source_unknown` (never a false positive). Local repo comes from the `_INDEX.md` *Local Path* column or `config.json` `repos`.
+- **Hooks**: `agentic-brain-session-start.cjs` emits a 2–3 line reminder only when the cwd matches an active project (silent otherwise).
+- **Claude Code plugin**: [`plugins/claude-code/`](plugins/claude-code/README.md) (MCP + SessionStart + Read guard + PreCompact). The tool schema is unchanged: 4 tools, 2668 chars (~667 tokens).
 
 ---
 

@@ -1,4 +1,4 @@
-# 🏗️ Arquitetura Técnica — Agent-Brain v2
+# 🏗️ Arquitetura Técnica — Agent-Brain v2.5
 
 Este documento descreve a arquitetura interna do servidor MCP **Agent-Brain v2**, suas decisões de protocolo, algoritmos de leitura/busca/auditoria, garantias de segurança, escrita atômica e estratégia de versionamento para vaults locais e em nuvem.
 
@@ -19,18 +19,22 @@ agent-brain/
 │   ├── server.mjs          # Transporte JSON-RPC 2.0 (stdio), handshake MCP e roteador das 4 tools
 │   └── lib/
 │       ├── vault.mjs       # Núcleo: safeResolve, shortHash, walkVaultFiles, YAML frontmatter, wikilinks e backlinks
+│       ├── resolve-vault.cjs # resolveVault(): env > CLI > config.json > ~/Agentic-Brain (bloco copiado nos hooks; testes garantem sincronia)
+│       ├── codestale.mjs   # Parser da tabela do _INDEX.md + detector code_stale/unknown via git (execFileSync, timeout curto)
 │       ├── lint.mjs        # Handler brain_index (leitura de _INDEX.md, listagem e lint em passagem única O(N))
 │       ├── reader.mjs      # Handler brain_read (bootstrap L1, outline, section, lines, max_chars e with_links)
 │       ├── search.mjs      # Handler brain_search (BM25 + bônus por campo, tag lookup e regex multilinha)
 │       └── writer.mjs      # Handler brain_write (12 regras de segredos, expected_hash, patch LF/CRLF, escrita atômica)
 ├── scripts/
 │   ├── init-vault.mjs      # Inicializador idempotente de vault em 3 camadas
+│   ├── setup.mjs           # doctor + setup (--plan padrão / --apply idempotente com backup) do config.json portável
 │   ├── brain-snapshot.ps1  # Snapshots via Git externo (Windows / PowerShell)
 │   └── brain-snapshot.sh   # Snapshots via Git externo (Linux / macOS)
 ├── skills/
 │   └── agentic-brain/
 │       └── SKILL.md        # Skill operacional para agentes compatíveis
-├── templates/              # Templates Markdown oficiais do vault
+├── plugins/claude-code/    # Plugin fino: .mcp.json, hooks.json, skill, launcher bin/server.mjs
+├── templates/              # Templates do vault + hooks (read-guard, SessionStart condicional, PreCompact)
 └── tests/                  # Suíte de testes automatizados (node:test)
 ```
 
@@ -128,6 +132,13 @@ A arquitetura de dados do vault e os algoritmos das tools trabalham juntos para 
 4. **`missing_frontmatter`**: notas ativas sem bloco YAML frontmatter inicial.
 5. **`stale_projects`**: `01-Active-Context.md` com `status: active` e `updated` superior a 30 dias.
 6. **`orphan_notes`**: notas em `01-Projects/` ou `02-Knowledge/` sem nenhum backlink de entrada (excluindo `00-MOC.md`, `_README.md` e `Preferences.md`), computadas via mapa `backlinkCounts` preenchido na mesma passagem $O(N)$.
+
+### Novidades v2.5 (sem novas tools; schema MCP inalterado: 2668 chars)
+- **Resolução de vault**: `env AGENTIC_BRAIN_VAULT` > `argv[2]` > `config.json` (`vaultPath`, `externalGitDir`, `repos`) > `~/Agentic-Brain`. Hooks são instalados isolados, então carregam uma cópia do bloco `resolveVault` (entre marcadores `BEGIN/END`), validada byte a byte por teste — evita *fail-open* quando o vault vem do `config.json`.
+- **`similar_existing_pages`** (`writer.mjs` → `findSimilarPages` em `search.mjs`): só em arquivo novo; BM25 leve no escopo `01-Projects/<slug>/` ou `02-Knowledge/`; até 3 itens, omitido sem relevância.
+- **Frescor**: `expires_at`/`status: stale` → lint (`expired_notes`, `stale_notes`) e penalização ×0.6 + sufixo na busca. `source_files` (lista de `path`+`commit`, parser zero-deps) → `code_stale` apenas no lint: `git log -1 --format=%H -- <path>` + `merge-base --is-ancestor`; qualquer incerteza (repo/git/commit/caminho ausente, timeout) vira `source_unknown`.
+- **SessionStart condicional**: compara cwd (normalizado \ vs /, case-insensitive em caminhos Windows) com *Caminho Local* dos projetos ativos; sem match, nenhuma saída.
+- **Fora de escopo (adiado)**: `node:sqlite`/FTS5, `trust_class`, hook `Stop`, gerador multi-plugin.
 
 ---
 

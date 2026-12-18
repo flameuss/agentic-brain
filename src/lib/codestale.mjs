@@ -90,7 +90,13 @@ export function checkSourceFile(repo, entry, { timeoutMs = 3000 } = {}) {
   try {
     const last = git(repo, ["log", "-1", "--format=%H", "--", rel], timeoutMs);
     if (!last) return { state: "unknown", reason: "path has no history" };
-    const recorded = git(repo, ["rev-parse", "--verify", "--quiet", `${commit}^{commit}`], timeoutMs);
+    let recorded = "";
+    try {
+      recorded = git(repo, ["rev-parse", "--verify", "--quiet", `${commit}^{commit}`], timeoutMs);
+    } catch (err) {
+      if (err && err.status === 1) return { state: "unknown", reason: "commit not in repo" };
+      throw err;
+    }
     if (!recorded) return { state: "unknown", reason: "commit not in repo" };
     if (last === recorded) return { state: "fresh" };
     try {

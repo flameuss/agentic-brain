@@ -17,11 +17,12 @@
   },
   "bin": {
     "agent-brain-mcp": "./src/server.mjs",
-    "agent-brain-init": "./scripts/init-vault.mjs"
+    "agent-brain-init": "./scripts/init-vault.mjs",
+    "agent-brain-setup": "./scripts/setup.mjs"
   },
   "scripts": {
     "start": "node src/server.mjs",
-    "test": "node --test tests/server.test.mjs",
+    "test": "node --test",
     "init-vault": "node scripts/init-vault.mjs"
   },
   "keywords": [
