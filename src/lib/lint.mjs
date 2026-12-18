@@ -8,6 +8,7 @@ import {
   extractWikilinks,
   resolveWikilink,
 } from "./vault.mjs";
+import { parseIndexProjects, checkSourceFile } from "./codestale.mjs";
 
 const IGNORED_DIRS = new Set([".obsidian", ".git", "node_modules"]);
 
@@ -103,7 +104,12 @@ function listSubpathFiles(vaultRoot, targetFull) {
   return out;
 }
 
-function runVaultLint(vaultRoot, subpath = "") {
+function localIsoDate(d = new Date()) {
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+function runVaultLint(vaultRoot, subpath = "", opts = {}) {
   const subpathRaw = String(subpath || "").trim();
   let subpathNorm = "";
   if (subpathRaw) {
@@ -141,7 +147,13 @@ function runVaultLint(vaultRoot, subpath = "") {
     missing_frontmatter: [],
     stale_projects: [],
     orphan_notes: [],
+    expired_notes: [],
+    stale_notes: [],
+    code_stale: [],
   };
+  const sourceUnknown = [];
+  const today = localIsoDate();
+  let indexProjects = null;
 
   const backlinkCounts = new Map();
   const orphanCandidates = [];
@@ -220,6 +232,36 @@ function runVaultLint(vaultRoot, subpath = "") {
       }
     }
 
+    // 5b. expires_at / status: stale / source_files (code_stale) — frontmatter-declared only
+    if (inScope && !isTpl) {
+      if (!fm) fm = parseFrontmatter(text);
+      const d = fm.data || {};
+      const expires = String(d.expires_at ?? "").trim();
+      if (/^\d{4}-\d{2}-\d{2}$/.test(expires) && expires < today) {
+        issues.expired_notes.push(`${rel} (expires_at: ${expires})`);
+      }
+      if (String(d.status ?? "").trim().toLowerCase() === "stale") {
+        issues.stale_notes.push(rel);
+      }
+      if (Array.isArray(d.source_files) && d.source_files.length > 0) {
+        if (!indexProjects) {
+          const ip = path.join(path.resolve(vaultRoot), "_INDEX.md");
+          indexProjects = parseIndexProjects(fs.existsSync(ip) ? fs.readFileSync(ip, "utf8") : "");
+        }
+        const slug = (rel.match(/^01-projects\/([^/]+)\//i) || [])[1] || "";
+        const overrides = opts.repoOverrides || {};
+        const overrideKey = Object.keys(overrides).find((k) => k.toLowerCase() === slug.toLowerCase());
+        const proj = indexProjects.find((p) => p.slug.toLowerCase() === slug.toLowerCase());
+        const repo = (overrideKey && overrides[overrideKey]) || (proj && proj.localPaths[0]) || null;
+        for (const entry of d.source_files) {
+          const res = checkSourceFile(repo, entry, { timeoutMs: opts.gitTimeoutMs || 3000 });
+          const name = typeof entry === "string" ? entry : entry?.path || "?";
+          if (res.state === "stale") issues.code_stale.push(`${rel}: ${name} (${res.reason})`);
+          else if (res.state === "unknown") sourceUnknown.push(`${rel}: ${name} (${res.reason})`);
+        }
+      }
+    }
+
     // 6. orphan_notes (collect candidates; resolved after single-pass backlink map completes)
     if (
       inScope &&
@@ -285,11 +327,19 @@ function runVaultLint(vaultRoot, subpath = "") {
     ["missing_frontmatter", issues.missing_frontmatter],
     ["stale_projects", issues.stale_projects],
     ["orphan_notes", issues.orphan_notes],
+    ["expired_notes", issues.expired_notes],
+    ["stale_notes", issues.stale_notes],
+    ["code_stale", issues.code_stale],
   ];
+  // "unknown" is informational (repo/git unresolvable): never counted as an issue nor as code_stale.
+  const unknownBlock = sourceUnknown.length
+    ? `\n\n[source_unknown] (${sourceUnknown.length}, not verified — not an issue)\n` +
+      sourceUnknown.map((i) => `- ${i}`).join("\n")
+    : "";
 
   const totalIssues = sections.reduce((sum, [, list]) => sum + list.length, 0);
   if (totalIssues === 0) {
-    return `Vault Lint: OK (0 issues across ${scopedMdCount} markdown files).`;
+    return `Vault Lint: OK (0 issues across ${scopedMdCount} markdown files).${unknownBlock}`;
   }
 
   const body = sections
@@ -300,10 +350,10 @@ function runVaultLint(vaultRoot, subpath = "") {
     )
     .join("\n\n");
 
-  return `Vault Lint: ${totalIssues} issue(s) across ${scopedMdCount} markdown files:\n\n${body}`;
+  return `Vault Lint: ${totalIssues} issue(s) across ${scopedMdCount} markdown files:\n\n${body}${unknownBlock}`;
 }
 
-export function handleIndex(vaultRoot, args = {}) {
+export function handleIndex(vaultRoot, args = {}, opts = {}) {
   if (!vaultRoot) throw new Error("vaultRoot is required");
 
   const mode = args.mode || "index";
@@ -312,7 +362,7 @@ export function handleIndex(vaultRoot, args = {}) {
   }
 
   if (mode === "lint") {
-    return runVaultLint(vaultRoot, args.subpath || "");
+    return runVaultLint(vaultRoot, args.subpath || "", opts);
   }
 
   const subpath = args.subpath ? String(args.subpath).trim() : "";

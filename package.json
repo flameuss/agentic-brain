@@ -1,6 +1,6 @@
 {
   "name": "agent-brain-mcp",
-  "version": "2.0.0",
+  "version": "2.5.0",
   "description": "Zero-dependency MCP server and Obsidian vault protocol for multi-project AI agent memory with 3-layer progressive disclosure.",
   "type": "module",
   "license": "MIT",

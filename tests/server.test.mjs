@@ -1105,7 +1105,7 @@ describe("MCP stdio E2E (src/server.mjs)", () => {
     fs.rmSync(tmpVault, { recursive: true, force: true });
   });
 
-  it("initialize returns version 2.0.0 and instructions.length <= 260", async () => {
+  it("initialize returns version 2.5.0 and instructions.length <= 260", async () => {
     const resp = await client.request(1, "initialize", {
       protocolVersion: "2025-11-25",
       capabilities: {},
@@ -1114,7 +1114,7 @@ describe("MCP stdio E2E (src/server.mjs)", () => {
     assert.equal(resp.jsonrpc, "2.0");
     assert.equal(resp.id, 1);
     assert.equal(resp.result.protocolVersion, "2025-11-25");
-    assert.deepEqual(resp.result.serverInfo, { name: "agentic-brain", version: "2.0.0" });
+    assert.deepEqual(resp.result.serverInfo, { name: "agentic-brain", version: "2.5.0" });
     assert.equal(typeof resp.result.instructions, "string");
     assert.ok(
       resp.result.instructions.length <= 260,

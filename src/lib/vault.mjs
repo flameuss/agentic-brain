@@ -242,6 +242,25 @@ function parseInlineYamlList(inner) {
  * Parse leading YAML frontmatter block (`---` ... `---`, LF or CRLF).
  * Supports quoted/unquoted strings, inline lists (`tags: [a, b]`), and multi-line lists (`- item`).
  */
+const OBJECT_LIST_KEYS = new Set(["source_files"]);
+
+function parseInlineYamlObject(inner) {
+  const obj = {};
+  for (const part of parseInlineYamlList(inner)) {
+    const m = String(part).match(/^([A-Za-z0-9_.-]+)[ \t]*:[ \t]*(.*)$/);
+    if (m) obj[m[1]] = unquoteYamlScalar(m[2]);
+  }
+  return obj;
+}
+
+function parseObjectListItem(raw) {
+  const s = raw.trim();
+  if (s.startsWith("{") && s.endsWith("}")) return parseInlineYamlObject(s.slice(1, -1));
+  const m = s.match(/^([A-Za-z_][A-Za-z0-9_-]*)[ \t]*:[ \t]+(.*)$/);
+  if (m) return { [m[1]]: unquoteYamlScalar(m[2]) };
+  return unquoteYamlScalar(s); // simple syntax: "- src/file.mjs"
+}
+
 export function parseFrontmatter(text) {
   const str = String(text ?? "");
   const match = str.match(/^\uFEFF?---[ \t]*\r?\n([\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)/);
@@ -272,8 +291,23 @@ export function parseFrontmatter(text) {
       if (!Array.isArray(data[pendingListKey])) {
         data[pendingListKey] = [];
       }
-      data[pendingListKey].push(unquoteYamlScalar(listMatch[1]));
+      data[pendingListKey].push(
+        OBJECT_LIST_KEYS.has(pendingListKey)
+          ? parseObjectListItem(listMatch[1])
+          : unquoteYamlScalar(listMatch[1])
+      );
       continue;
+    }
+
+    // Indented "key: value" continuation of an object list item (e.g. source_files commit)
+    const contMatch = line.match(/^[ \t]+([A-Za-z_][A-Za-z0-9_-]*)[ \t]*:[ \t]*(.*)$/);
+    if (contMatch && pendingListKey !== null && OBJECT_LIST_KEYS.has(pendingListKey)) {
+      const arr = data[pendingListKey];
+      const last = Array.isArray(arr) ? arr[arr.length - 1] : undefined;
+      if (last && typeof last === "object") {
+        last[contMatch[1]] = unquoteYamlScalar(contMatch[2]);
+        continue;
+      }
     }
 
     const kvMatch = line.match(/^([A-Za-z0-9_.-]+)[ \t]*:[ \t]*(.*)$/);

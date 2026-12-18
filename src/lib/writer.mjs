@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { safeResolve, shortHash } from "./vault.mjs";
+import { findSimilarPages } from "./search.mjs";
 
 const ENV_SECRET_REGEX =
   /(?:(?:^|[\s"'`(\[{])(?:[A-Za-z0-9_]*?(?:PASSWORD|PASSWD|SECRET|API_KEY|ACCESS_KEY|PRIVATE_KEY|AUTH_TOKEN|BEARER_TOKEN)[A-Za-z0-9_]*)[`"']?[ \t]*=[ \t]*(?:(["'])([^"'\r\n]{8,})\1|([^\s"'`]{8,}))|(?:^[ \t]*|[{,][ \t]*)(?:(["'])(?:[A-Za-z0-9_]*?(?:PASSWORD|PASSWD|SECRET|API_KEY|ACCESS_KEY|PRIVATE_KEY|AUTH_TOKEN|BEARER_TOKEN)[A-Za-z0-9_]*)\4|(?:[A-Za-z0-9_]*?(?:PASSWORD|PASSWD|SECRET|API_KEY|ACCESS_KEY|PRIVATE_KEY|AUTH_TOKEN|BEARER_TOKEN)[A-Za-z0-9_]*))[ \t]*:[ \t]*(?:(["'])([^"'\r\n]{8,})\5|([^\s"'`,;}]{8,}))(?=[ \t]*(?:$|#|,|\}|\]|\r?\n)))/im;
@@ -359,14 +360,26 @@ export function handleWrite(vaultRoot, args = {}) {
 
   atomicWriteFileSync(full, nextContent);
 
+  let similarNote = "";
+  if (!fileExists) {
+    try {
+      const similar = findSimilarPages(vaultRoot, args.path, nextContent, 3);
+      if (similar.length > 0) {
+        similarNote = `\nsimilar_existing_pages: ${JSON.stringify(similar)}`;
+      }
+    } catch {
+      // Advisory only; never fail a successful write
+    }
+  }
+
   const totalBytes = Buffer.byteLength(nextContent, "utf8");
   const newHash = shortHash(nextContent);
 
   if (mode === "overwrite") {
-    return `Wrote ${args.path} (${totalBytes} bytes | hash:${newHash}).`;
+    return `Wrote ${args.path} (${totalBytes} bytes | hash:${newHash}).${similarNote}`;
   }
   if (mode === "append") {
-    return `Appended to ${args.path} (+${appendedBytes} bytes, total ${totalBytes} bytes | hash:${newHash}).`;
+    return `Appended to ${args.path} (+${appendedBytes} bytes, total ${totalBytes} bytes | hash:${newHash}).${similarNote}`;
   }
   return `Patched ${args.path} (${totalBytes} bytes | hash:${newHash}).`;
 }

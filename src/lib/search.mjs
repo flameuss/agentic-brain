@@ -5,6 +5,14 @@ import { parseFrontmatter, walkVaultFiles } from "./vault.mjs";
 const BM25_K1 = 1.5;
 const BM25_B = 0.75;
 
+// Notes with status: stale or an expired expires_at are ranked down (x0.6) and suffixed " [stale]" / " [expired]".
+const STALE_PENALTY = 0.6;
+
+function localIsoDate(d = new Date()) {
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
 function clampInt(val, defaultVal, min, max) {
   if (val === undefined || val === null || val === "") return defaultVal;
   const n = Number(val);
@@ -209,7 +217,11 @@ export function handleSearch(vaultRoot, args = {}) {
     const title = fm.data.title ? String(fm.data.title) : path.posix.basename(file.relPath);
     const updated = fm.data.updated ? String(fm.data.updated) : "n/a";
 
+    const expiresAt = String(fm.data.expires_at ?? "").trim();
+    const isStale = String(fm.data.status ?? "").trim().toLowerCase() === "stale";
+    const isExpired = /^\d{4}-\d{2}-\d{2}$/.test(expiresAt) && expiresAt < localIsoDate();
     docs.push({
+      flag: isStale ? " [stale]" : isExpired ? " [expired]" : "",
       file,
       raw,
       rawLower: raw.toLowerCase(),
@@ -244,7 +256,7 @@ export function handleSearch(vaultRoot, args = {}) {
     const shown = docs.slice(0, maxMatches);
     const header = `Files with tag "${tagFilter}" (${shown.length}${docs.length > shown.length ? ` of ${docs.length}` : ""}):`;
     const rows = shown.map(
-      (d) => `${d.file.relPath} | title: ${d.title} | updated: ${d.updated}`
+      (d) => `${d.file.relPath} | title: ${d.title} | updated: ${d.updated}${d.flag}`
     );
     return `${header}\n${rows.join("\n")}`;
   }
@@ -289,7 +301,7 @@ export function handleSearch(vaultRoot, args = {}) {
       if (d.headingsText && testRe.test(d.headingsText)) bonus += 2.0;
       if (d.bodyLower && testRe.test(d.bodyLower)) bonus += 1.0;
 
-      scoredDocs.push({ doc: d, score: bm25 + bonus });
+      scoredDocs.push({ doc: d, score: (bm25 + bonus) * (d.flag ? STALE_PENALTY : 1) });
     }
   } else {
     // Compute document frequency per term
@@ -330,7 +342,7 @@ export function handleSearch(vaultRoot, args = {}) {
       }
 
       if (matchedTerms > 0) {
-        scoredDocs.push({ doc: d, score: totalScore });
+        scoredDocs.push({ doc: d, score: totalScore * (d.flag ? STALE_PENALTY : 1) });
       }
     }
   }
@@ -414,10 +426,77 @@ export function handleSearch(vaultRoot, args = {}) {
         terms
       );
       const snippet = formatSnippet(trimmed, firstIdx);
-      outputLines.push(`${doc.file.relPath}:${item.lineNum}: ${snippet}`);
+      outputLines.push(`${doc.file.relPath}:${item.lineNum}: ${snippet}${doc.flag}`);
       matchedFiles.add(doc.file.relPath);
     }
   }
 
   return `Matches (${outputLines.length} lines in ${matchedFiles.size} files, ranked):\n${outputLines.join("\n")}`;
+}
+
+const SIM_STOP = new Set(["this","that","with","from","have","para","como","uma","dos","das","não","que","the","and","for","are","was","not","you","your"]);
+
+function simTokens(text) {
+  return String(text || "")
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((t) => t.length >= 4 && !SIM_STOP.has(t));
+}
+
+/**
+ * Light BM25 over existing notes in the same scope (01-Projects/<slug>/ or 02-Knowledge/) to warn
+ * about near-duplicates when brain_write creates a NEW file. Returns up to `limit` {path,title,score}.
+ */
+export function findSimilarPages(vaultRoot, relPath, text, limit = 3) {
+  const rel = String(relPath).replace(/\\/g, "/").replace(/^\/+/, "");
+  const m = rel.match(/^(01-projects\/[^/]+|02-knowledge)\//i);
+  if (!m) return [];
+  const files = walkVaultFiles(vaultRoot, { subpath: m[1], extensions: [".md"] }).filter(
+    (f) => f.relPath.toLowerCase() !== rel.toLowerCase()
+  );
+  if (files.length === 0) return [];
+  const fm = parseFrontmatter(text);
+  const heading = (fm.body.match(/^#\s+(.+)$/m) || [])[1] || "";
+  const title = String(fm.data.title || heading || path.posix.basename(rel, ".md"));
+  const titleTerms = new Set(simTokens(title + " " + path.posix.basename(rel, ".md").replace(/[-_]/g, " ")));
+  const freq = new Map();
+  for (const t of simTokens(fm.body)) freq.set(t, (freq.get(t) || 0) + 1);
+  const bodyTerms = [...freq.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, 12).map(([t]) => t);
+  const terms = [...new Set([...titleTerms, ...bodyTerms])];
+  if (terms.length < 2) return [];
+
+  const docs = [];
+  for (const f of files) {
+    let raw;
+    try { raw = fs.readFileSync(f.fullPath, "utf8"); } catch { continue; }
+    const dfm = parseFrontmatter(raw);
+    const h = (dfm.body.match(/^#\s+(.+)$/m) || [])[1] || "";
+    const dTitle = String(dfm.data.title || h || path.posix.basename(f.relPath, ".md"));
+    const lower = (dTitle + " " + path.posix.basename(f.relPath) + " " + raw).toLowerCase();
+    docs.push({ relPath: f.relPath, title: dTitle, lower, titleLower: (dTitle + " " + f.relPath).toLowerCase(), dl: raw.split(/\s+/).filter(Boolean).length || 1 });
+  }
+  const N = docs.length;
+  const avgdl = docs.reduce((a, d) => a + d.dl, 0) / N || 1;
+  const df = new Map(terms.map((t) => [t, docs.filter((d) => d.lower.includes(t)).length]));
+  const scored = [];
+  for (const d of docs) {
+    let score = 0;
+    let matched = 0;
+    let titleHit = false;
+    for (const t of terms) {
+      const tf = countOccurrences(d.lower, t);
+      if (tf === 0) continue;
+      matched++;
+      if (d.titleLower.includes(t) && titleTerms.has(t)) titleHit = true;
+      const idf = Math.log((N - df.get(t) + 0.5) / (df.get(t) + 0.5) + 1);
+      score += idf * ((tf * (BM25_K1 + 1)) / (tf + BM25_K1 * (1 - BM25_B + BM25_B * (d.dl / avgdl))));
+      if (titleTerms.has(t) && d.titleLower.includes(t)) score += 1.5;
+    }
+    // Relevance gate: a meaningful share of the new note's terms, or a title-term overlap with some body overlap.
+    if (matched >= Math.max(3, Math.ceil(terms.length * 0.4)) || (titleHit && matched >= 2)) {
+      scored.push({ path: d.relPath, title: d.title, score: Math.round(score * 10) / 10 });
+    }
+  }
+  scored.sort((a, b) => b.score - a.score || (a.path < b.path ? -1 : 1));
+  return scored.slice(0, limit);
 }

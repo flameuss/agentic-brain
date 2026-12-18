@@ -1,18 +1,15 @@
 #!/usr/bin/env node
 import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
+import { createRequire } from "node:module";
 import readline from "node:readline";
 import { handleIndex } from "./lib/lint.mjs";
 import { handleRead } from "./lib/reader.mjs";
 import { handleSearch } from "./lib/search.mjs";
 import { handleWrite } from "./lib/writer.mjs";
 
-const VAULT_ROOT = path.resolve(
-  process.env.AGENTIC_BRAIN_VAULT ||
-    process.argv[2] ||
-    path.join(os.homedir(), "Agentic-Brain")
-);
+const { resolveVault } = createRequire(import.meta.url)("./lib/resolve-vault.cjs");
+const RESOLVED = resolveVault({ cliArg: process.argv[2] });
+const VAULT_ROOT = RESOLVED.vault;
 
 const SUPPORTED_VERSIONS = new Set([
   "2024-11-05",
@@ -123,7 +120,7 @@ function handleTool(name, args = {}) {
 
   switch (name) {
     case "brain_index":
-      return handleIndex(VAULT_ROOT, args);
+      return handleIndex(VAULT_ROOT, args, { repoOverrides: RESOLVED.config.repos });
     case "brain_read":
       return handleRead(VAULT_ROOT, args);
     case "brain_search":
@@ -173,7 +170,7 @@ rl.on("line", (line) => {
         result: {
           protocolVersion,
           capabilities: { tools: {} },
-          serverInfo: { name: "agentic-brain", version: "2.0.0" },
+          serverInfo: { name: "agentic-brain", version: "2.5.0" },
           instructions: INSTRUCTIONS,
         },
       });
