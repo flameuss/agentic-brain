@@ -1,28 +1,29 @@
-# Agentic-Brain — Claude Code plugin (thin)
+# Agentic-Brain — Claude Code Plugin
 
-Bundles: MCP server (`brain_index/read/search/write`), `SessionStart` reminder (silent unless the cwd matches an active project in `_INDEX.md`), `PreToolUse` Read token guard, `PreCompact` persistence nudge and a lean skill. No `Stop` hook; zero npm dependencies.
+Thin Claude Code plugin bundling the **Agentic-Brain** MCP server (4 tools, ~667 tokens), `SessionStart` (conditional), `PreToolUse` read-guard (>15 KB), `PreCompact` reminder, and a compact skill.
+
+## Configure the vault (no hardcoded paths)
+
+```bash
+node scripts/setup.mjs setup --vault "/path/to/Agentic-Brain" --apply
+```
+
+Or set `AGENTIC_BRAIN_VAULT` in your environment. Precedence: `AGENTIC_BRAIN_VAULT` > CLI arg > `config.json` (`%APPDATA%\agentic-brain\config.json` on Windows; `$XDG_CONFIG_HOME` / `~/.config/agentic-brain/config.json` on Linux/macOS) > `~/Agentic-Brain`.
 
 ## Install
-```sh
-claude plugin marketplace add <path-or-url-to-a-marketplace-listing-this-dir>   # or: claude --plugin-dir plugins/claude-code
-claude plugin install agentic-brain
+
+```bash
+# Via marketplace
+claude plugin marketplace add flameuss/agentic-brain
+claude plugin install agentic-brain@agentic-brain
+
+# Or directly from a local clone
+claude --plugin-dir /path/to/agentic-brain/plugins/claude-code
 ```
-The launcher (`bin/server.mjs`) finds the server at `$AGENTIC_BRAIN_SERVER`, then `../../../src/server.mjs` (repo checkout), then the npm package `agent-brain-mcp`. When installed from a copied cache outside the repo, set `AGENTIC_BRAIN_SERVER` to the absolute path of `src/server.mjs`.
 
-## Vault configuration
-Resolution order (shared by server and hooks): `AGENTIC_BRAIN_VAULT` > CLI arg > `config.json` > `~/Agentic-Brain`.
+> **Note when copied to Claude's plugin cache:** `bin/server.mjs` locates `src/server.mjs` via `AGENTIC_BRAIN_SERVER` (set it if Claude copies the plugin outside the repo), then `../../../src/server.mjs`, then an installed `agent-brain-mcp` package.
 
-`config.json` (`%APPDATA%\agentic-brain\config.json` on Windows, `$XDG_CONFIG_HOME` or `~/.config/agentic-brain/config.json` elsewhere):
-```json
-{ "vaultPath": "/path/to/Agentic-Brain", "externalGitDir": "/path/to/git-dir", "repos": { "my-app": "/path/to/repo" } }
-```
-Create it with `node scripts/setup.mjs --apply --vault <path>` (dry-run by default).
+## Tool namespacing & double wiring
 
-## Tool namespacing caveat
-Inside a plugin, Claude Code namespaces MCP tools as `mcp__plugin_<plugin>_<server>__<tool>` (expected `mcp__plugin_agentic-brain_agentic-brain__brain_read`). Agents/skills/permissions that hardcode `mcp__agentic-brain__*` will not match. Verify with `/mcp` after install (not yet validated on a real install).
-
-## Avoid duplication with global config
-If `agentic-brain` is already in `~/.claude.json` (`mcpServers`) or its hooks are in `~/.claude/settings.json`, remove them before enabling the plugin (or skip the plugin). `node scripts/setup.mjs doctor` reports double wiring, vault origin, guard alignment and external-git status.
-
-## Maintenance
-`hooks/*.cjs|js` are byte-identical copies of `templates/hooks/*` (enforced by tests).
+- Claude Code namespaces plugin MCP tools as `mcp__plugin_agentic-brain_agentic-brain__brain_*` (unlike manual `~/.claude.json` installs, which expose `mcp__agentic-brain__brain_*`). Update any custom agent allowlists if you migrate.
+- **Avoid double wiring:** remove any manual `agentic-brain` entry from `~/.claude.json` and duplicate hooks from `~/.claude/settings.json` before enabling the plugin. Run `node scripts/setup.mjs doctor` to detect duplicates.

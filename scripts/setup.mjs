@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // agentic-brain setup / doctor — pure Node ESM, zero dependencies.
 //   node scripts/setup.mjs doctor [--vault P]
-//   node scripts/setup.mjs [setup] [--plan|--apply] [--vault P] [--external-git-dir P]
+//   node scripts/setup.mjs [setup] [--plan|--apply] [--vault P] [--external-git-dir P] [--client NAME] [--server P]
+// Supported --client targets:
+//   claude-code, claude-desktop, antigravity, gemini-cli, codex, grok, cursor, windsurf, vscode, opencode
 // Test/isolation options: --home DIR (overrides HOME/USERPROFILE/APPDATA/XDG_CONFIG_HOME), --config-file FILE.
 // `setup` is a dry run (--plan) unless --apply is given; --apply is idempotent and backs up before editing.
 import fs from "node:fs";
@@ -12,12 +14,26 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+const DEFAULT_SERVER_PATH = path.resolve(here, "..", "src", "server.mjs");
 const requireCjs = createRequire(import.meta.url);
 const { resolveVault } = requireCjs("../src/lib/resolve-vault.cjs");
 const CANONICAL_SRC = fs.readFileSync(path.join(here, "..", "src", "lib", "resolve-vault.cjs"), "utf8");
 
 const BLOCK_RE = /\/\/ BEGIN resolveVault[\s\S]*?\/\/ END resolveVault/;
 const CLOUD_RE = /(meu drive|my drive|google ?drive|onedrive|dropbox|icloud|mobile documents|\.gdrive)/i;
+
+export const SUPPORTED_CLIENTS = [
+  "claude-code",
+  "claude-desktop",
+  "antigravity",
+  "gemini-cli",
+  "codex",
+  "grok",
+  "cursor",
+  "windsurf",
+  "vscode",
+  "opencode",
+];
 
 export function extractResolveBlock(text) {
   const m = String(text).match(BLOCK_RE);
@@ -32,8 +48,9 @@ function parseArgs(argv) {
     const a = rest.shift();
     if (a === "--apply") out.apply = true;
     else if (a === "--plan") out.apply = false;
-    else if (["--vault", "--external-git-dir", "--home", "--config-file"].includes(a)) out.opts[a.slice(2)] = rest.shift();
-    else throw new Error(`Unknown argument: ${a}`);
+    else if (["--vault", "--external-git-dir", "--home", "--config-file", "--client", "--server", "--cwd"].includes(a)) {
+      out.opts[a.slice(2)] = rest.shift();
+    } else throw new Error(`Unknown argument: ${a}`);
   }
   return out;
 }
@@ -66,6 +83,97 @@ function expandHome(p, home) {
   return p.startsWith("~") ? path.join(home, p.slice(1)) : p;
 }
 
+export function clientTarget(client, { home, env, platform = process.platform, cwd = process.cwd() }) {
+  const key = String(client || "").toLowerCase();
+  const appData = env.APPDATA || path.join(home, "AppData", "Roaming");
+  const xdg = env.XDG_CONFIG_HOME || path.join(home, ".config");
+
+  switch (key) {
+    case "claude-code":
+      return { client: key, format: "json", rootKey: "mcpServers", file: path.join(home, ".claude.json") };
+    case "claude-desktop": {
+      const base =
+        platform === "win32"
+          ? path.join(appData, "Claude")
+          : platform === "darwin"
+            ? path.join(home, "Library", "Application Support", "Claude")
+            : path.join(xdg, "Claude");
+      return { client: key, format: "json", rootKey: "mcpServers", file: path.join(base, "claude_desktop_config.json") };
+    }
+    case "antigravity":
+      return { client: key, format: "json", rootKey: "mcpServers", file: path.join(home, ".gemini", "config", "mcp_config.json") };
+    case "gemini-cli":
+      return { client: key, format: "json", rootKey: "mcpServers", file: path.join(home, ".gemini", "settings.json") };
+    case "cursor":
+      return { client: key, format: "json", rootKey: "mcpServers", file: path.join(home, ".cursor", "mcp.json") };
+    case "windsurf":
+      return { client: key, format: "json", rootKey: "mcpServers", file: path.join(home, ".codeium", "windsurf", "mcp_config.json") };
+    case "vscode":
+      return { client: key, format: "json", rootKey: "servers", file: path.join(path.resolve(cwd), ".vscode", "mcp.json") };
+    case "opencode":
+      return { client: key, format: "opencode", rootKey: "mcp", file: path.join(xdg, "opencode", "opencode.json") };
+    case "codex":
+      return { client: key, format: "toml", file: path.join(home, ".codex", "config.toml") };
+    case "grok":
+      return { client: key, format: "toml", file: path.join(home, ".grok", "config.toml") };
+    default:
+      throw new Error(`Unsupported --client "${client}". Supported: ${SUPPORTED_CLIENTS.join(", ")}`);
+  }
+}
+
+function tomlStr(s) {
+  return JSON.stringify(String(s));
+}
+
+function upsertTomlServer(currentText, serverPath, vaultPath) {
+  const header = "[mcp_servers.agentic-brain]";
+  const block = [
+    header,
+    `command = "node"`,
+    `args = [${tomlStr(serverPath)}]`,
+    `env = { AGENTIC_BRAIN_VAULT = ${tomlStr(vaultPath)} }`,
+  ].join("\n");
+
+  const norm = String(currentText || "").replace(/\r\n/g, "\n");
+  const re = /^\[mcp_servers\.agentic-brain\]\r?\n(?:(?!^\[)[\s\S]*?)?(?=\n\[|$)/m;
+  if (re.test(norm)) {
+    return norm.replace(re, block).trimEnd() + "\n";
+  }
+  const trimmed = norm.trimEnd();
+  return (trimmed ? trimmed + "\n\n" : "") + block + "\n";
+}
+
+function renderClientContent(target, currentText, serverPath, vaultPath) {
+  if (target.format === "toml") {
+    return upsertTomlServer(currentText, serverPath, vaultPath);
+  }
+  const current = currentText ? JSON.parse(currentText) : {};
+  const next = { ...current };
+  const rk = target.rootKey;
+  next[rk] = { ...(next[rk] && typeof next[rk] === "object" ? next[rk] : {}) };
+  if (target.format === "opencode") {
+    next[rk]["agentic-brain"] = {
+      type: "local",
+      command: ["node", serverPath],
+      environment: { AGENTIC_BRAIN_VAULT: vaultPath },
+    };
+  } else if (target.client === "vscode") {
+    next[rk]["agentic-brain"] = {
+      type: "stdio",
+      command: "node",
+      args: [serverPath],
+      env: { AGENTIC_BRAIN_VAULT: vaultPath },
+    };
+  } else {
+    next[rk]["agentic-brain"] = {
+      command: "node",
+      args: [serverPath],
+      env: { AGENTIC_BRAIN_VAULT: vaultPath },
+    };
+  }
+  return JSON.stringify(next, null, 2) + "\n";
+}
+
 export function doctor(opts = {}, base = process.env) {
   const { env, home } = buildEnv(opts, base);
   const checks = [];
@@ -89,7 +197,7 @@ export function doctor(opts = {}, base = process.env) {
   const probe = spawnSync("node", ["--version"], { encoding: "utf8", env, windowsHide: true });
   add(probe.status === 0 ? "ok" : "warn", probe.status === 0 ? `node on PATH (${String(probe.stdout).trim()})` : "node not found on PATH (hooks/MCP launched via `node` will fail)");
 
-  // 3. double wiring + 4. read-guard alignment
+  // 3. double wiring + 4. read-guard alignment (Claude Code + Antigravity)
   const claudeJson = readJson(path.join(home, ".claude.json")) || {};
   const settings = readJson(path.join(home, ".claude", "settings.json")) || {};
   const mcpGlobal = [];
@@ -119,7 +227,29 @@ export function doctor(opts = {}, base = process.env) {
   if (dupHooks.length) add("warn", `double wiring: duplicated hooks in settings.json (${dupHooks.map(([k]) => k).join("; ")})`);
   if (plugins.length && hookCmds.length) add("warn", "double wiring: agentic-brain hooks in settings.json while the plugin also provides hooks");
 
-  const guards = hookCmds.map((h) => (h.command.match(/([^"'\s]*read-guard\.cjs)/) || [])[1]).filter(Boolean);
+  // Antigravity double wiring check (global mcp_config.json + plugins/agentic-brain)
+  const agyMcp = readJson(path.join(home, ".gemini", "config", "mcp_config.json")) || {};
+  const agyHasGlobal = Object.keys(agyMcp.mcpServers || {}).some((k) => /agentic-brain|agent-brain/i.test(k));
+  const agyPluginDir = path.join(home, ".gemini", "config", "plugins", "agentic-brain");
+  const agyConfig = readJson(path.join(home, ".gemini", "config", "config.json")) || {};
+  const agyPluginEnabled = fs.existsSync(path.join(agyPluginDir, "plugin.json")) && agyConfig?.plugins?.["agentic-brain"]?.enabled !== false;
+  if (agyHasGlobal && agyPluginEnabled) {
+    add("warn", "double wiring (Antigravity): agentic-brain configured in ~/.gemini/config/mcp_config.json AND enabled as plugin in ~/.gemini/config/plugins/agentic-brain");
+  }
+
+  // Collect read-guard scripts from both Claude settings.json and Antigravity hooks.json
+  const agyHooks = readJson(path.join(home, ".gemini", "config", "hooks.json")) || {};
+  const agyHookCmds = [];
+  for (const [, spec] of Object.entries(agyHooks)) {
+    if (!spec || typeof spec !== "object" || spec.enabled === false) continue;
+    for (const group of spec.PreToolUse || []) {
+      for (const h of group.hooks || []) {
+        if (typeof h.command === "string" && /read-guard/i.test(h.command)) agyHookCmds.push(h.command);
+      }
+    }
+  }
+  const allGuardCmds = [...hookCmds.map((h) => h.command), ...agyHookCmds];
+  const guards = allGuardCmds.map((c) => (c.match(/([^"'\s]*read-guard\.c?js)/) || [])[1]).filter(Boolean);
   if (!guards.length) {
     add("info", "no read-guard wired in settings.json (fine if the plugin provides it)");
   }
@@ -157,22 +287,58 @@ export function planSetup(opts = {}, base = process.env) {
   const next = { ...current };
   next.vaultPath = opts.vault ? path.resolve(opts.vault) : current.vaultPath || r.vault;
   if (opts["external-git-dir"]) next.externalGitDir = path.resolve(opts["external-git-dir"]);
-  const changed = JSON.stringify(current) !== JSON.stringify(next) || !fs.existsSync(r.configPath);
-  return { configPath: r.configPath, current, next, changed, exists: fs.existsSync(r.configPath) };
+  const configChanged = JSON.stringify(current) !== JSON.stringify(next) || !fs.existsSync(r.configPath);
+
+  let clientPlan = null;
+  if (opts.client) {
+    const target = clientTarget(opts.client, { home, env, cwd: opts.cwd || process.cwd() });
+    const serverPath = opts.server ? path.resolve(opts.server) : DEFAULT_SERVER_PATH;
+    const exists = fs.existsSync(target.file);
+    const currentText = exists ? fs.readFileSync(target.file, "utf8") : "";
+    const nextText = renderClientContent(target, currentText, serverPath, next.vaultPath);
+    const changed = currentText.replace(/\r\n/g, "\n") !== nextText.replace(/\r\n/g, "\n") || !exists;
+    clientPlan = { ...target, serverPath, exists, changed, nextText };
+  }
+
+  return {
+    configPath: r.configPath,
+    current,
+    next,
+    changed: configChanged || Boolean(clientPlan && clientPlan.changed),
+    configChanged,
+    exists: fs.existsSync(r.configPath),
+    clientPlan,
+  };
+}
+
+function writeWithBackup(filePath, content, exists) {
+  let backup = null;
+  if (exists) {
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    backup = `${filePath}.bak-${stamp}`;
+    fs.copyFileSync(filePath, backup);
+  }
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, content, "utf8");
+  return backup;
 }
 
 export function applySetup(opts = {}, base = process.env) {
   const plan = planSetup(opts, base);
-  if (!plan.changed) return { ...plan, backup: null, wrote: false };
   let backup = null;
-  if (plan.exists) {
-    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-    backup = `${plan.configPath}.bak-${stamp}`;
-    fs.copyFileSync(plan.configPath, backup);
+  let wrote = false;
+  if (plan.configChanged) {
+    backup = writeWithBackup(plan.configPath, JSON.stringify(plan.next, null, 2) + "\n", plan.exists);
+    wrote = true;
   }
-  fs.mkdirSync(path.dirname(plan.configPath), { recursive: true });
-  fs.writeFileSync(plan.configPath, JSON.stringify(plan.next, null, 2) + "\n", "utf8");
-  return { ...plan, backup, wrote: true };
+  let clientBackup = null;
+  let clientWrote = false;
+  if (plan.clientPlan && plan.clientPlan.changed) {
+    clientBackup = writeWithBackup(plan.clientPlan.file, plan.clientPlan.nextText, plan.clientPlan.exists);
+    clientWrote = true;
+    wrote = true;
+  }
+  return { ...plan, backup, clientBackup, clientWrote, wrote };
 }
 
 function main() {
@@ -194,18 +360,32 @@ function main() {
   if (cmd === "setup") {
     if (apply) {
       const res = applySetup(opts);
-      if (!res.wrote) console.log(`apply: nothing to do (${res.configPath} already up to date)`);
-      else {
-        if (res.backup) console.log(`backup: ${res.backup}`);
-        console.log(`wrote: ${res.configPath}\n${JSON.stringify(res.next, null, 2)}`);
+      if (!res.wrote) {
+        console.log(`apply: nothing to do (already up to date)`);
+      } else {
+        if (res.configChanged) {
+          if (res.backup) console.log(`backup: ${res.backup}`);
+          console.log(`wrote: ${res.configPath}\n${JSON.stringify(res.next, null, 2)}`);
+        }
+        if (res.clientWrote && res.clientPlan) {
+          if (res.clientBackup) console.log(`backup: ${res.clientBackup}`);
+          console.log(`wrote (${res.clientPlan.client}): ${res.clientPlan.file}`);
+        }
       }
     } else {
       const res = planSetup(opts);
       console.log("PLAN (dry-run, nothing written; pass --apply to execute)");
-      if (!res.changed) console.log(`no changes: ${res.configPath} already up to date`);
+      if (!res.configChanged) console.log(`no changes: ${res.configPath} already up to date`);
       else {
         console.log(`${res.exists ? "update" : "create"}: ${res.configPath}${res.exists ? " (timestamped backup first)" : ""}`);
         console.log(JSON.stringify(res.next, null, 2));
+      }
+      if (res.clientPlan) {
+        if (!res.clientPlan.changed) console.log(`no changes (${res.clientPlan.client}): ${res.clientPlan.file} already up to date`);
+        else {
+          console.log(`${res.clientPlan.exists ? "update" : "create"} (${res.clientPlan.client}): ${res.clientPlan.file}${res.clientPlan.exists ? " (timestamped backup first)" : ""}`);
+          console.log(res.clientPlan.nextText);
+        }
       }
     }
     return;

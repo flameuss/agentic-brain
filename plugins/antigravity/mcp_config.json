@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "agentic-brain": {
+      "command": "node",
+      "args": [
+        "./bin/server.mjs"
+      ]
+    }
+  }
+}

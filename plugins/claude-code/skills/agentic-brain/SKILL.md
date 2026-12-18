@@ -1,24 +1,11 @@
 ---
 name: agentic-brain
-description: Use when starting, resuming or saving project context in the Agentic-Brain vault (centralized Obsidian memory), or when a SessionStart reminder names a project slug.
+description: 3-layer Obsidian/Markdown Second Brain workflow (L0 index/lint, L1 bootstrap_project, L2 search/outline/section, guarded brain_write).
 ---
 
-# Agentic-Brain (plugin)
+# Agentic-Brain (Plugin)
 
-Global rules (3-layer protocol, zero secrets, no local `agentic-brain/` folder) live in the user's global instructions and in the vault's `00-System/Protocol.md`. They are not repeated here.
-
-## Minimal flow
-1. L0: `brain_index` (add `mode="lint"` to audit: `expired_notes`, `stale_notes`, `code_stale`, `source_unknown`).
-2. L1: `brain_read(bootstrap_project="<slug>")` (use the slug from the SessionStart reminder).
-3. L2 on demand: `brain_search` + `brain_read` (`outline` / `section`). Never raw-`Read` big vault notes (the guard blocks > 15 KB).
-4. Persist with `brain_write`. If the result lists `similar_existing_pages`, prefer updating one of them over keeping a duplicate.
-
-## Optional frontmatter
-- `expires_at: YYYY-MM-DD` and `status: stale` are flagged by lint and ranked down in search.
-- `source_files:` list of `path` + `commit` (repo-relative) enables the `code_stale` check (lint only; unresolvable repos are `source_unknown`, never a false positive).
-
-## Tool names (namespacing)
-Plugin MCP tools are exposed by Claude Code as `mcp__plugin_<plugin>_<server>__brain_*` (expected: `mcp__plugin_agentic-brain_agentic-brain__brain_read`), not `mcp__agentic-brain__brain_*`. Check with `/mcp`; update any `allowed-tools`/agent definitions that hardcode the old prefix.
-
-## Avoid double wiring
-Do not keep the `agentic-brain` MCP server (or the guard/PreCompact hooks) in `~/.claude.json` / `~/.claude/settings.json` while this plugin is enabled. Run `node scripts/setup.mjs doctor` from the repo to detect duplicates and misaligned guards.
+- **Workflow:** L0 `brain_index` (`_INDEX.md` / `mode="lint"`) -> L1 `brain_read(bootstrap_project="<slug>")` -> L2 `brain_search` + `brain_read(outline/section/lines/[[wikilinks]])` -> `brain_write` (`expected_hash`, `touch_updated`, zero secrets).
+- **Tool namespacing:** When loaded as a Claude Code plugin, tools are exposed under `mcp__plugin_agentic-brain_agentic-brain__brain_*` instead of `mcp__agentic-brain__brain_*`. Use whichever prefix is present in this session.
+- **No double wiring:** Do not enable this plugin at the same time as a manual `agentic-brain` entry in `~/.claude.json` or manual hooks in `~/.claude/settings.json`. Run `node scripts/setup.mjs doctor` to verify.
+- **No local folders / no secrets:** Never create `agentic-brain/` inside project repos and never store tokens, passwords, or keys in the vault.

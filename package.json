@@ -23,7 +23,9 @@
   "scripts": {
     "start": "node src/server.mjs",
     "test": "node --test",
-    "init-vault": "node scripts/init-vault.mjs"
+    "init-vault": "node scripts/init-vault.mjs",
+    "render-plugins": "node scripts/render-plugins.mjs",
+    "check-plugins": "node scripts/render-plugins.mjs --check"
   },
   "keywords": [
     "mcp",

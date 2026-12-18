@@ -9,13 +9,13 @@
 [![Node.js >= 18](https://img.shields.io/badge/Node.js-%3E%3D18-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero-0ea5e9)](#-arquitetura-e-segurança)
 [![MCP 2025-11-25](https://img.shields.io/badge/MCP-2025--11--25-8b5cf6)](https://modelcontextprotocol.io/)
-[![Tests: 71/71](https://img.shields.io/badge/Tests-71%2F71%20Passing-22c55e)](#-testes-e-desenvolvimento)
+[![Tests: 76/76](https://img.shields.io/badge/Tests-76%2F76%20Passing-22c55e)](#-testes-e-desenvolvimento)
 [![Version: 2.5.0](https://img.shields.io/badge/Version-2.5.0-6366f1)](#-novidades-da-v25)
 [![License: MIT](https://img.shields.io/badge/License-MIT-f59e0b)](../LICENSE)
 
 🇺🇸 **[English (README principal)](../README.md)** · 🇧🇷 **Português (PT-BR)** *(esta página)*
 
-[Quick Start](#-quick-start-60-segundos) · [Novidades da v2.5](#-novidades-da-v25) · [Tools MCP](#️-as-4-tools-mcp-667-tokens) · [Benchmarks](#-taxa-de-economia-real-benchmarks-medidos) · [Por que sem Banco Vetorial?](#-por-que-não-usamos-banco-vetorial-por-padrão) · [Plugin Claude Code](../plugins/claude-code/README.md) · [Instalação](INSTALLATION.md) · [Arquitetura](ARCHITECTURE.md)
+[Quick Start](#-quick-start-60-segundos) · [Plugins & Qualquer LLM](#-plugins-e-setup-universal-multi-llm) · [Novidades da v2.5](#-novidades-da-v25) · [Tools MCP](#️-as-4-tools-mcp-667-tokens) · [Benchmarks](#-taxa-de-economia-real-benchmarks-medidos) · [Por que sem Banco Vetorial?](#-por-que-não-usamos-banco-vetorial-por-padrão) · [Instalação](INSTALLATION.md) · [Arquitetura](ARCHITECTURE.md)
 
 </div>
 
@@ -75,9 +75,29 @@ node ~/agentic-brain/scripts/init-vault.mjs ~/Agentic-Brain
 node C:\Users\<seu-usuario>\agentic-brain\scripts\init-vault.mjs C:\Users\<seu-usuario>\Agentic-Brain
 ```
 
-### 3. Conecte ao seu agente MCP
+### 3. Conecte ao seu agente (1 comando ou plugin nativo)
 
-**Clientes JSON — Claude Code (`~/.claude.json`), Claude Desktop, Cursor, Antigravity, Windsurf, VS Code:**
+**Opção A — Instalador em 1 comando para QUALQUER cliente MCP suportado (`setup.mjs --client`):**
+```bash
+# Pré-visualize com --plan e aplique de forma idempotente com backup automático (--apply)
+node scripts/setup.mjs setup --client cursor --vault "/caminho/para/Agentic-Brain" --apply
+```
+Clientes suportados em `--client`: `claude-code`, `claude-desktop`, `antigravity`, `gemini-cli`, `codex`, `grok`, `cursor`, `windsurf`, `vscode`, `opencode`.
+
+**Opção B — Plugin Nativo (Claude Code, OpenAI Codex, Antigravity):**
+```bash
+# Marketplace Claude Code
+claude plugin marketplace add flameuss/agentic-brain
+claude plugin install agentic-brain@agentic-brain
+
+# Marketplace OpenAI Codex
+codex plugin marketplace add flameuss/agentic-brain
+codex plugin add agentic-brain@agentic-brain
+
+# Antigravity (copie ou faça symlink de plugins/antigravity/ em ~/.gemini/config/plugins/agentic-brain/)
+```
+
+**Opção C — Configuração MCP manual (qualquer cliente JSON ou TOML):**
 ```json
 {
   "mcpServers": {
@@ -92,7 +112,6 @@ node C:\Users\<seu-usuario>\agentic-brain\scripts\init-vault.mjs C:\Users\<seu-u
 }
 ```
 
-**Clientes TOML — OpenAI Codex CLI (`~/.codex/config.toml`) e Grok CLI (`~/.grok/config.toml`):**
 ```toml
 [mcp_servers.agentic-brain]
 command = "node"
@@ -100,33 +119,38 @@ args = ["/caminho/para/agentic-brain/src/server.mjs"]
 env = { AGENTIC_BRAIN_VAULT = "/caminho/para/Agentic-Brain" }
 ```
 
-> **Regra de Ouro no Orca (Global vs Por Bot):** para disponibilizar o `agentic-brain` **globalmente para todos os bots e workers sem duplicar schemas de tools**, configure no arquivo global do agente subjacente (`~/.claude.json`, `~/.gemini/config/mcp_config.json`, `~/.codex/config.toml`) e **não** adicione duplicado via `orca bot tools add`. Use `orca bot tools add` apenas quando um bot específico precisar de um vault isolado. Veja o guia completo em [docs/INSTALLATION.md](INSTALLATION.md) (todos os 12 clientes, ChatGPT Web via HTTP/SSE, hook `PreCompact` do Claude Code e automação semanal de lint).
+> **Regra de Ouro no Orca (Global vs Por Bot):** para disponibilizar o `agentic-brain` **globalmente para todos os bots e workers sem duplicar schemas de tools**, configure no arquivo global do agente subjacente (`~/.claude.json`, `~/.gemini/config/mcp_config.json`, `~/.codex/config.toml`) e **não** adicione duplicado via `orca bot tools add` (nem ligue um plugin junto com uma entrada MCP global — rode `node scripts/setup.mjs doctor` para conferir). Veja [docs/INSTALLATION.md](INSTALLATION.md) para detalhes de todos os 12 clientes, ChatGPT Web via HTTP/SSE e automações.
 
 ### 4. Valide a instalação
 
 ```bash
 cd ~/agentic-brain && npm test
-# Esperado: 71/71 testes passando, 0 falhas (v2.5)
+# Esperado: 76/76 testes passando, 0 falhas (v2.5)
+node scripts/setup.mjs doctor
 ```
 
 ---
 
-## 🔌 Compatibilidade Multi-Ferramenta
+## 🧩 Plugins e Setup Universal Multi-LLM
 
-| Cliente / Ecossistema | Transporte | Suporte | Configuração / Observação |
-| :--- | :---: | :---: | :--- |
-| **Claude Code** | `stdio` | ✅ Nativo + Plugin | [Plugin fino](../plugins/claude-code/README.md) (`SessionStart`, `PreToolUse` read-guard, `PreCompact`) ou `~/.claude.json` + `~/.claude/CLAUDE.md` |
-| **Claude Desktop** | `stdio` | ✅ Nativo | `claude_desktop_config.json` |
-| **Gemini CLI** | `stdio` | ✅ Nativo | `~/.gemini/settings.json` + `~/.gemini/GEMINI.md` |
-| **Antigravity / Antigravity IDE** | `stdio` | ✅ Nativo | `~/.gemini/config/mcp_config.json` e `mcp_config.json` da IDE |
-| **OpenAI Codex CLI** | `stdio` | ✅ Nativo | `~/.codex/config.toml` + `~/.codex/AGENTS.md` |
-| **ChatGPT Web / Business / Enterprise** | HTTP / SSE | ✅ Via bridge | `supergateway` (`streamableHttp` + `--apiKey`) ou `mcp-proxy` + túnel HTTPS |
-| **Grok CLI / Grok Build** | `stdio` | ✅ Nativo | `~/.grok/config.toml` ou `.mcp.json` |
-| **Cursor** | `stdio` | ✅ Nativo | `~/.cursor/mcp.json` ou `.cursor/mcp.json` |
-| **Windsurf** | `stdio` | ✅ Nativo | `~/.codeium/windsurf/mcp_config.json` |
-| **VS Code (Copilot / Cline / Roo Code)** | `stdio` | ✅ Nativo | `.vscode/mcp.json` / `cline_mcp_settings.json` |
-| **OpenCode** | `stdio` | ✅ Nativo | `~/.config/opencode/opencode.json` |
-| **Orca (Multi-Bot)** | `stdio` | ✅ Nativo | Herança global do agente (sem duplicar tokens) ou isolado por bot + lint semanal |
+Não existe um formato único de plugin aceito por todos os fornecedores de IA (cada ecossistema define o seu manifesto, e vários clientes MCP nem possuem sistema de plugins). O **Agentic-Brain** resolve isso mantendo **um único núcleo MCP zero-dependências (`src/server.mjs`)** empacotado para todos os ecossistemas:
+
+| Cliente / Ecossistema | Forma de Instalação | Transporte | Observações |
+| :--- | :--- | :---: | :--- |
+| **Claude Code** | **Plugin Nativo** ([`plugins/claude-code/`](../plugins/claude-code/README.md) + marketplace) ou `setup.mjs --client claude-code` | `stdio` | MCP + `SessionStart` + `PreToolUse` read-guard + `PreCompact` + Skill |
+| **OpenAI Codex** | **Plugin Nativo** ([`plugins/codex/`](../plugins/codex/README.md) + marketplace) ou `setup.mjs --client codex` | `stdio` | MCP + `SessionStart` + `PreCompact` + Skill (confie nos hooks em `/hooks`) |
+| **Antigravity (App / IDE / CLI)** | **Plugin Nativo** ([`plugins/antigravity/`](../plugins/antigravity/README.md)) ou `setup.mjs --client antigravity` | `stdio` | `plugin.json` + `mcp_config.json` + `hooks.json` na raiz + Rule + Skill |
+| **Claude Desktop** | `setup.mjs --client claude-desktop` | `stdio` | `claude_desktop_config.json` |
+| **Gemini CLI** | `setup.mjs --client gemini-cli` | `stdio` | `~/.gemini/settings.json` + `~/.gemini/GEMINI.md` |
+| **Grok CLI / Grok Build** | `setup.mjs --client grok` | `stdio` | `~/.grok/config.toml` |
+| **Cursor** | `setup.mjs --client cursor` | `stdio` | `~/.cursor/mcp.json` |
+| **Windsurf** | `setup.mjs --client windsurf` | `stdio` | `~/.codeium/windsurf/mcp_config.json` |
+| **VS Code (Copilot / Cline / Roo)** | `setup.mjs --client vscode` | `stdio` | `.vscode/mcp.json` (`servers`) |
+| **OpenCode** | `setup.mjs --client opencode` | `stdio` | `~/.config/opencode/opencode.json` (`mcp`) |
+| **ChatGPT Web / Business / Enterprise** | Bridge HTTP / SSE | HTTP / SSE | `supergateway` (`streamableHttp` + `--apiKey`) ou `mcp-proxy` + túnel HTTPS |
+| **Orca (Multi-Bot)** | Herança global dos agentes | `stdio` | Compartilha 1 servidor MCP + 1 vault entre Claude, Gemini/Antigravity e Codex |
+
+> Todos os 3 plugins nativos e os catálogos de marketplace são gerados a partir de uma única fonte da verdade via `npm run render-plugins` e validados contra drift em `npm run check-plugins` (e no `npm test`). Veja [`plugins/README.md`](../plugins/README.md).
 
 ---
 
@@ -220,7 +244,7 @@ Em vez de adicionar complexidade prematura, o projeto define **3 níveis claros 
 - **Anti-duplicação (`similar_existing_pages`)**: ao criar uma nota *nova* via `brain_write`, retorna até 3 notas similares (`path`, `title`, `score`) no mesmo projeto ou em `02-Knowledge/`.
 - **Frescor e obsolescência de código**: frontmatter `expires_at: YYYY-MM-DD` e `status: stale` geram `expired_notes` / `stale_notes` no `lint` e reduzem o score (`×0.6`) com rótulo `[stale]` / `[expired]` na busca; `source_files` (`path` + `commit`) detecta drift via Git em `code_stale` (repos não resolvíveis vão para `source_unknown`, sem falsos positivos).
 - **Hook `SessionStart` condicional**: `templates/hooks/agentic-brain-session-start.cjs` injeta 2–3 linhas com o slug do projeto *somente* quando o `cwd` casa com um projeto ativo em `_INDEX.md` (**0 tokens** nos demais diretórios).
-- **Plugin fino para Claude Code**: [`plugins/claude-code/`](../plugins/claude-code/README.md) empacota MCP + `SessionStart` + `PreToolUse` read-guard + `PreCompact` mantendo o schema intacto (**4 tools, 2.668 chars / ~667 tokens**).
+- **3 plugins nativos + instalador universal `--client`**: [`plugins/claude-code/`](../plugins/claude-code/README.md) + marketplace, [`plugins/codex/`](../plugins/codex/README.md) + marketplace, [`plugins/antigravity/`](../plugins/antigravity/README.md), sincronizados via `scripts/render-plugins.mjs --check`, além de `scripts/setup.mjs setup --client <nome>` para 10 clientes MCP — mantendo o schema intacto (**4 tools, 2.668 chars / ~667 tokens**).
 
 ---
 
@@ -236,7 +260,7 @@ Em vez de adicionar complexidade prematura, o projeto define **3 níveis claros 
 ## 📚 Documentação Completa
 
 - 🇺🇸 **[README principal em Inglês (`README.md`)](../README.md)**
-- 🧩 **[Plugin fino para Claude Code (`plugins/claude-code/README.md`)](../plugins/claude-code/README.md)** — Instalação do plugin, `AGENTIC_BRAIN_SERVER`, namespacing de tools e prevenção de *double wiring*.
+- 🧩 **[Plugins Nativos e Setup Universal (`plugins/README.md`)](../plugins/README.md)** — Plugins para Claude Code, Codex e Antigravity + instalador `setup.mjs --client` para todos os clientes MCP.
 - 📘 **[Guia de Instalação (`docs/INSTALLATION.md`)](INSTALLATION.md)** — Setup copiável para todos os 12 clientes + Orca (Global vs Por Bot, skill e automação semanal).
 - 🛠️ **[Exemplos de Uso (`docs/USAGE_EXAMPLES.md`)](USAGE_EXAMPLES.md)** — 8 fluxos completos (prompt → chamada MCP → resposta esperada).
 - 📊 **[Benchmarks & Economia de Tokens (`docs/BENCHMARKS.md`)](BENCHMARKS.md)** — Tabelas detalhadas, desduplicação no Orca e projeção mensal.
@@ -253,8 +277,12 @@ npm test
 # Diagnosticar ambiente local, resolução do vault, hooks e double-wiring (somente leitura)
 node scripts/setup.mjs doctor
 
-# Pré-visualizar configuração portável e hooks sem alterar arquivos (use --apply para gravar)
+# Pré-visualizar configuração portável ou configurar qualquer cliente MCP (use --apply para gravar)
 node scripts/setup.mjs --plan
+node scripts/setup.mjs setup --client cursor --vault ~/Agentic-Brain --plan
+
+# Verificar se os 3 plugins e os catálogos de marketplace estão sincronizados
+npm run check-plugins
 
 # Criar um vault novo
 node scripts/init-vault.mjs ~/Agentic-Brain

@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "agentic-brain": {
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/bin/server.mjs"
+      ]
+    }
+  }
+}

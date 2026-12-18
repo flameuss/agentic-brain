@@ -451,3 +451,147 @@ describe("6. Claude Code plugin structure", () => {
     assert.match(r.stdout, /"result":\{\}/);
   });
 });
+
+describe("7. Universal multi-LLM plugins, marketplaces & setup --client", () => {
+  const CODEX_PLUGIN = path.join(ROOT, "plugins", "codex");
+  const AGY_PLUGIN = path.join(ROOT, "plugins", "antigravity");
+  const AGY_SS_HOOK = path.join(ROOT, "templates", "hooks", "antigravity-session-start.cjs");
+
+  it("render-plugins --check passes with zero drift across all 3 plugins and marketplaces", () => {
+    const r = spawnSync(process.execPath, [path.join(ROOT, "scripts", "render-plugins.mjs"), "--check"], {
+      encoding: "utf8",
+      timeout: 5000,
+    });
+    assert.equal(r.status, 0, r.stderr || r.stdout);
+    assert.match(r.stdout, /render-plugins --check OK/);
+  });
+
+  it("Codex plugin and .agents/plugins/marketplace.json are valid and launcher boots", () => {
+    const mkt = JSON.parse(read(path.join(ROOT, ".agents/plugins/marketplace.json")));
+    assert.equal(mkt.plugins[0].source.path, "plugins/codex");
+    const claudeMkt = JSON.parse(read(path.join(ROOT, ".claude-plugin/marketplace.json")));
+    assert.equal(claudeMkt.plugins[0].source.path, "plugins/claude-code");
+
+    const manifest = JSON.parse(read(path.join(CODEX_PLUGIN, ".codex-plugin/plugin.json")));
+    assert.equal(manifest.name, "agentic-brain");
+    assert.equal(manifest.mcpServers, "./mcp.json");
+    const mcp = JSON.parse(read(path.join(CODEX_PLUGIN, "mcp.json")));
+    assert.equal(mcp.mcpServers["agentic-brain"].command, "node");
+    assert.ok(fs.existsSync(path.join(CODEX_PLUGIN, "bin/server.mjs")));
+    assert.ok(fs.existsSync(path.join(CODEX_PLUGIN, "hooks/agentic-brain-session-start.cjs")));
+
+    const r = spawnSync(process.execPath, [path.join(CODEX_PLUGIN, "bin/server.mjs")], {
+      input: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }) + "\n",
+      env: cleanEnv({ AGENTIC_BRAIN_VAULT: tmp("ab-codex-") }),
+      encoding: "utf8",
+      timeout: 1500,
+    });
+    assert.match(r.stdout, /"result":\{\}/);
+  });
+
+  it("Antigravity plugin has root manifests, valid protojson SessionStart hook, and boots", () => {
+    const manifest = JSON.parse(read(path.join(AGY_PLUGIN, "plugin.json")));
+    assert.equal(manifest.name, "agentic-brain");
+    const mcp = JSON.parse(read(path.join(AGY_PLUGIN, "mcp_config.json")));
+    assert.equal(mcp.mcpServers["agentic-brain"].args[0], "./bin/server.mjs");
+    const hooks = JSON.parse(read(path.join(AGY_PLUGIN, "hooks.json")));
+    assert.ok(Array.isArray(hooks["agentic-brain-session-start"].SessionStart));
+    assert.ok(Array.isArray(hooks["agentic-brain-token-guard"].PreToolUse));
+    assert.ok(fs.existsSync(path.join(AGY_PLUGIN, "rules/AGENTS.md")));
+
+    // Verify Antigravity SessionStart emits strict protojson injectSteps on match and {} on miss
+    const v = tmp("ab-agy-ss-");
+    const repo = tmp("ab-agy-repo-");
+    fs.mkdirSync(path.join(v, "01-Projects/demo"), { recursive: true });
+    fs.writeFileSync(
+      path.join(v, "_INDEX.md"),
+      `| Projeto | Slug / Pasta | Status | Caminho Local |\n|---|---|---|---|\n| Demo | \`01-Projects/demo/\` | \`active\` | \`${repo}\` |\n`
+    );
+    const hit = spawnSync(process.execPath, [AGY_SS_HOOK], {
+      input: JSON.stringify({ workspacePaths: [repo] }),
+      env: cleanEnv({ AGENTIC_BRAIN_VAULT: v }),
+      encoding: "utf8",
+      timeout: 2000,
+    });
+    assert.equal(hit.status, 0);
+    const parsedHit = JSON.parse(hit.stdout);
+    assert.match(parsedHit.injectSteps[0].systemMessage.systemMessage, /bootstrap_project="demo"/);
+
+    const miss = spawnSync(process.execPath, [AGY_SS_HOOK], {
+      input: JSON.stringify({ workspacePaths: [tmp("ab-other-")] }),
+      env: cleanEnv({ AGENTIC_BRAIN_VAULT: v }),
+      encoding: "utf8",
+      timeout: 2000,
+    });
+    assert.equal(miss.status, 0);
+    assert.deepEqual(JSON.parse(miss.stdout), {});
+  });
+
+  it("setup.mjs --client configures JSON, OpenCode, VS Code, and TOML clients idempotently with backup", () => {
+    const home = tmp("ab-clients-home-");
+    const cwd = tmp("ab-clients-cwd-");
+    const vault = tmp("ab-clients-vault-");
+    const runSetup = (args) =>
+      spawnSync(process.execPath, [path.join(ROOT, "scripts", "setup.mjs"), ...args], {
+        env: cleanEnv(),
+        encoding: "utf8",
+        timeout: 4000,
+      });
+
+    // Cursor (JSON mcpServers)
+    const p1 = runSetup(["setup", "--client", "cursor", "--vault", vault, "--home", home, "--plan"]);
+    assert.equal(p1.status, 0);
+    assert.ok(!fs.existsSync(path.join(home, ".cursor", "mcp.json")));
+
+    const a1 = runSetup(["setup", "--client", "cursor", "--vault", vault, "--home", home, "--apply"]);
+    assert.equal(a1.status, 0);
+    const cursorCfg = JSON.parse(read(path.join(home, ".cursor", "mcp.json")));
+    assert.equal(cursorCfg.mcpServers["agentic-brain"].command, "node");
+    assert.equal(cursorCfg.mcpServers["agentic-brain"].env.AGENTIC_BRAIN_VAULT, path.resolve(vault));
+
+    // Idempotent second run
+    const a2 = runSetup(["setup", "--client", "cursor", "--vault", vault, "--home", home, "--apply"]);
+    assert.equal(a2.status, 0);
+    assert.match(a2.stdout, /nothing to do/);
+
+    // Codex (TOML)
+    const c1 = runSetup(["setup", "--client", "codex", "--vault", vault, "--home", home, "--apply"]);
+    assert.equal(c1.status, 0);
+    const codexToml = read(path.join(home, ".codex", "config.toml"));
+    assert.match(codexToml, /\[mcp_servers\.agentic-brain\]/);
+    assert.match(codexToml, /AGENTIC_BRAIN_VAULT/);
+
+    // OpenCode (JSON mcp local) + VS Code (JSON servers)
+    const o1 = runSetup(["setup", "--client", "opencode", "--vault", vault, "--home", home, "--apply"]);
+    assert.equal(o1.status, 0);
+    const ocCfg = JSON.parse(read(path.join(home, ".config", "opencode", "opencode.json")));
+    assert.equal(ocCfg.mcp["agentic-brain"].type, "local");
+
+    const v1 = runSetup(["setup", "--client", "vscode", "--vault", vault, "--home", home, "--cwd", cwd, "--apply"]);
+    assert.equal(v1.status, 0);
+    const vsCfg = JSON.parse(read(path.join(cwd, ".vscode", "mcp.json")));
+    assert.equal(vsCfg.servers["agentic-brain"].type, "stdio");
+  });
+
+  it("doctor detects Antigravity double wiring and .js read-guard alignment", () => {
+    const home = tmp("ab-agy-doc-");
+    const vault = tmp("ab-agy-doc-v-");
+    fs.writeFileSync(path.join(vault, "_INDEX.md"), "# Index\n");
+    fs.mkdirSync(path.join(home, ".gemini", "config", "plugins", "agentic-brain"), { recursive: true });
+    fs.writeFileSync(
+      path.join(home, ".gemini", "config", "mcp_config.json"),
+      JSON.stringify({ mcpServers: { "agentic-brain": { command: "node" } } })
+    );
+    fs.writeFileSync(
+      path.join(home, ".gemini", "config", "plugins", "agentic-brain", "plugin.json"),
+      JSON.stringify({ name: "agentic-brain" })
+    );
+    const r = spawnSync(process.execPath, [path.join(ROOT, "scripts", "setup.mjs"), "doctor", "--vault", vault, "--home", home], {
+      env: cleanEnv(),
+      encoding: "utf8",
+      timeout: 4000,
+    });
+    assert.equal(r.status, 0);
+    assert.match(r.stdout, /double wiring \(Antigravity\)/);
+  });
+});

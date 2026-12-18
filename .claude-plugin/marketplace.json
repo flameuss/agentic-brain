@@ -1,0 +1,21 @@
+{
+  "name": "agentic-brain",
+  "owner": {
+    "name": "flameuss",
+    "url": "https://github.com/flameuss"
+  },
+  "description": "Zero-dependency MCP server & Obsidian Markdown Second Brain plugins for coding agents.",
+  "plugins": [
+    {
+      "name": "agentic-brain",
+      "description": "3-layer Markdown Second Brain (4 MCP tools, ~667 tokens) with SessionStart, read-guard, and PreCompact hooks.",
+      "version": "2.5.0",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/flameuss/agentic-brain.git",
+        "path": "plugins/claude-code",
+        "ref": "main"
+      }
+    }
+  ]
+}

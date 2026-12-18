@@ -1,0 +1,13 @@
+{
+  "name": "agentic-brain",
+  "version": "2.5.0",
+  "description": "Zero-dependency 3-layer Markdown Second Brain MCP server (4 tools, ~667 tokens) with SessionStart and PreCompact hooks.",
+  "author": {
+    "name": "flameuss",
+    "url": "https://github.com/flameuss"
+  },
+  "homepage": "https://github.com/flameuss/agentic-brain",
+  "repository": "https://github.com/flameuss/agentic-brain",
+  "license": "MIT",
+  "mcpServers": "./mcp.json"
+}

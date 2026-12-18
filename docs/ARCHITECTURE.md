@@ -27,14 +27,14 @@ agent-brain/
 │       └── writer.mjs      # Handler brain_write (12 regras de segredos, expected_hash, patch LF/CRLF, escrita atômica)
 ├── scripts/
 │   ├── init-vault.mjs      # Inicializador idempotente de vault em 3 camadas
-│   ├── setup.mjs           # doctor + setup (--plan padrão / --apply idempotente com backup) do config.json portável
+│   ├── setup.mjs           # doctor + setup (--plan / --apply com backup) para config.json e --client (10 clientes MCP)
+│   ├── render-plugins.mjs  # Gerador/verificador único (--check) dos 3 plugins nativos e catálogos de marketplace
 │   ├── brain-snapshot.ps1  # Snapshots via Git externo (Windows / PowerShell)
 │   └── brain-snapshot.sh   # Snapshots via Git externo (Linux / macOS)
-├── skills/
-│   └── agentic-brain/
-│       └── SKILL.md        # Skill operacional para agentes compatíveis
-├── plugins/claude-code/    # Plugin fino: .mcp.json, hooks.json, skill, launcher bin/server.mjs
-├── templates/              # Templates do vault + hooks (read-guard, SessionStart condicional, PreCompact)
+├── .claude-plugin/         # Catálogo marketplace Claude Code (marketplace.json)
+├── .agents/plugins/        # Catálogo marketplace OpenAI Codex (marketplace.json)
+├── plugins/                # Plugins nativos finos (claude-code/, codex/, antigravity/) gerados de fonte única
+├── templates/              # Templates do vault, rules, skill e hooks (read-guard, SessionStart, PreCompact)
 └── tests/                  # Suíte de testes automatizados (node:test)
 ```
 

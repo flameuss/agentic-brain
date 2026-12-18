@@ -1,7 +1,12 @@
 {
   "name": "agentic-brain",
   "version": "2.5.0",
-  "description": "Thin Claude Code plugin for the Agentic-Brain vault: MCP server, SessionStart reminder, Read token guard and PreCompact persistence nudge.",
-  "license": "MIT",
-  "keywords": ["mcp", "obsidian", "memory", "agentic-brain"]
+  "description": "Zero-dependency 3-layer Markdown Second Brain MCP server (4 tools, ~667 tokens) with SessionStart, Read guard and PreCompact hooks.",
+  "author": {
+    "name": "flameuss",
+    "url": "https://github.com/flameuss"
+  },
+  "homepage": "https://github.com/flameuss/agentic-brain",
+  "repository": "https://github.com/flameuss/agentic-brain",
+  "license": "MIT"
 }
