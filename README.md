@@ -9,12 +9,13 @@
 [![Node.js >= 18](https://img.shields.io/badge/Node.js-%3E%3D18-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero-0ea5e9)](#-architecture--security-highlights)
 [![MCP 2025-11-25](https://img.shields.io/badge/MCP-2025--11--25-8b5cf6)](https://modelcontextprotocol.io/)
-[![Tests: 40/40](https://img.shields.io/badge/Tests-40%2F40%20Passing-22c55e)](#-testing--development)
+[![Tests: 71/71](https://img.shields.io/badge/Tests-71%2F71%20Passing-22c55e)](#-testing--development)
+[![Version: 2.5.0](https://img.shields.io/badge/Version-2.5.0-6366f1)](#-whats-new-in-v25)
 [![License: MIT](https://img.shields.io/badge/License-MIT-f59e0b)](LICENSE)
 
 🇺🇸 **English** *(this page)* · 🇧🇷 **[Português (PT-BR)](docs/README.pt-BR.md)**
 
-[Quick Start](#-quick-start-60-seconds) · [MCP Tools](#️-exposed-mcp-tools-4-tools--667-tokens) · [Benchmarks](#-real-world-benchmarks) · [Why No Vector DB?](#-why-no-vector-database-by-design) · [Installation](docs/INSTALLATION.md) · [Architecture](docs/ARCHITECTURE.md)
+[Quick Start](#-quick-start-60-seconds) · [What's New in v2.5](#-whats-new-in-v25) · [MCP Tools](#️-exposed-mcp-tools-4-tools--667-tokens) · [Benchmarks](#-real-world-benchmarks) · [Why No Vector DB?](#-why-no-vector-database-by-design) · [Claude Plugin](plugins/claude-code/README.md) · [Installation](docs/INSTALLATION.md) · [Architecture](docs/ARCHITECTURE.md)
 
 </div>
 
@@ -114,7 +115,7 @@ cd ~/agentic-brain && npm test
 
 | Client / Ecosystem | Transport | Support | Config Location / Notes |
 | :--- | :---: | :---: | :--- |
-| **Claude Code** | `stdio` | ✅ Native | `~/.claude.json` + `~/.claude/CLAUDE.md` + `PreCompact` hook |
+| **Claude Code** | `stdio` | ✅ Native + Plugin | [Thin plugin](plugins/claude-code/README.md) (`SessionStart`, `PreToolUse` read-guard, `PreCompact`) or `~/.claude.json` + `~/.claude/CLAUDE.md` |
 | **Claude Desktop** | `stdio` | ✅ Native | `claude_desktop_config.json` |
 | **Gemini CLI** | `stdio` | ✅ Native | `~/.gemini/settings.json` + `~/.gemini/GEMINI.md` |
 | **Antigravity / Antigravity IDE** | `stdio` | ✅ Native | `~/.gemini/config/mcp_config.json` & IDE `mcp_config.json` |
@@ -135,10 +136,10 @@ The entire server exposes **only 4 tightly scoped tools** (`2,668 chars` / `~667
 
 | Tool | Annotations | Purpose & Key Arguments |
 | :--- | :--- | :--- |
-| **`brain_index`** | `readOnly` · `idempotent` | **Layer 0 Discovery & Vault Lint.** Reads `_INDEX.md` with `hash`, lists files under `subpath`, or runs single-pass $O(N)$ `mode="lint"` (line budgets, broken `[[wikilinks]]`, unindexed projects, missing frontmatter, stale active projects >30d, orphan notes). |
+| **`brain_index`** | `readOnly` · `idempotent` | **Layer 0 Discovery & Vault Lint.** Reads `_INDEX.md` with `hash`, lists files under `subpath`, or runs single-pass $O(N)$ `mode="lint"` (line budgets, broken `[[wikilinks]]`, unindexed projects, missing frontmatter, stale active projects >30d, orphan notes, `expired_notes`, `stale_notes`, and `code_stale` / `source_unknown` via `source_files`). |
 | **`brain_read`** | `readOnly` · `idempotent` | **Layer 1 & 2 Surgical Reading.** `bootstrap_project` (loads `00-MOC.md` + `01-Active-Context.md` in 1 call), `path` (supports relative paths & `[[wikilinks]]`), `outline=true` (headings + line numbers only), `section` (extracts 1 heading block), `start_line`/`end_line`, `max_chars` read budget (default `12000`), and `with_links=true` (outgoing + backlinks). |
-| **`brain_search`** | `readOnly` · `idempotent` | **Layer 2 Ranked Lookup.** Pure-Node **BM25** ($k_1=1.5, b=0.75$) with title/tag/heading/body boosts, YAML frontmatter `tag` filter, automatic multiline regex detection (`^`, `$`, `\|`), `subpath` scoping, `include_archive`, `max_matches`, and `max_per_file`. |
-| **`brain_write`** | `write` · `closedWorld` | **Guarded Persistence.** `mode`: `overwrite`, `append`, or strict unambiguous `patch` (rejects 0 or >1 matches + automatic LF/CRLF normalization), atomic `.tmp` write with Windows retries, `expected_hash` optimistic lock, `touch_updated=true`, and 12-rule secret blocking. |
+| **`brain_search`** | `readOnly` · `idempotent` | **Layer 2 Ranked Lookup.** Pure-Node **BM25** ($k_1=1.5, b=0.75$) with title/tag/heading/body boosts, YAML frontmatter `tag` filter, automatic multiline regex detection (`^`, `$`, `\|`), stale/expired demotion (`×0.6`) with `[stale]`/`[expired]` markers, `subpath` scoping, `include_archive`, `max_matches`, and `max_per_file`. |
+| **`brain_write`** | `write` · `closedWorld` | **Guarded Persistence.** `mode`: `overwrite`, `append`, or strict unambiguous `patch` (rejects 0 or >1 matches + automatic LF/CRLF normalization), atomic `.tmp` write with Windows retries, `expected_hash` optimistic lock, `touch_updated=true`, 12-rule secret blocking, and up to 3 `similar_existing_pages` anti-duplication hints when creating a new note. |
 
 ---
 
@@ -195,8 +196,8 @@ Rather than adding premature complexity, Agentic-Brain defines **3 clear scaling
 
 | Tier / Architecture | Latency (Large Cloud Vault) | Retrieval Recall | Footprint & Deps | Recommended When |
 | :--- | :--- | :--- | :--- | :--- |
-| **Tier 1 — Current v2** *(3-Layer Markdown + BM25 + `outline`/`section` + `[[wikilinks]]`)* | Fast inside 1 project; slower on global Drive scans >100 notes | **Very high** for segregated projects & technical terms | **Zero deps**, `< 40 ms` boot, `~20 MB RAM` | **Default (< 80–100 notes)** — optimal cost/benefit today |
-| **Tier 2 — Planned v2.5** *(Local `node:sqlite` `FTS5` incremental cache outside cloud sync)* | **< 10 ms** *(~300× faster than ~3.3 s Drive I/O)* | High (adds FTS5 stemming, phrases & prefix matching) | **Still zero npm deps** (Node 22.5+/24 built-in), `~25 MB RAM` | **Trigger 1:** Vault > ~80–100 notes or cloud `brain_search` > 4–5 s |
+| **Tier 1 — Current v2.5** *(3-Layer Markdown + BM25 + `outline`/`section` + `[[wikilinks]]` + freshness lint)* | Fast inside 1 project; tens of ms up to ~100–500 notes | **Very high** for segregated projects & technical terms | **Zero deps** (Node >= 18), `< 40 ms` boot, `~20 MB RAM` | **Default (< ~2,000 notes / < 20 MB)** — optimal cost/benefit today |
+| **Tier 2 — Future (Opt-in)** *(Local `node:sqlite` `FTS5` incremental cache outside cloud sync)* | **< 10 ms** *(avoids repeated Drive I/O at scale)* | High (adds FTS5 stemming, phrases & prefix matching) | **Still zero npm deps** (Node 22.5+/24 built-in), `~25 MB RAM` | **Trigger 1:** Vault > ~2,000 notes / 20 MB or measured `brain_search` > 200 ms |
 | **Tier 3 — Planned v3 (Opt-in)** *(Hybrid `FTS5` + Vector + RRF via Ollama / ONNX / API)* | **20–150 ms** (bounded by embedding generation) | **Maximum (~88–92%)** across synonyms & bilingual PT/EN notes | Optional pluggable embedder (`AGENTIC_BRAIN_EMBEDDER`) | **Trigger 2:** > 150–200+ notes with large `05-Sessions/` or `02-Knowledge/` where synonym lookups miss older notes |
 
 > **Zero-code tip for maximum accuracy right now:** Add **3–5 consistent YAML frontmatter `tags`** to every note and scope searches with `subpath: "01-Projects/<slug>"`. That alone extends Tier 1 remarkably far with zero added complexity.
@@ -213,12 +214,13 @@ Rather than adding premature complexity, Agentic-Brain defines **3 clear scaling
 | Fallback | `~/Agentic-Brain` | Used when none of the above is set (**4th**). Server and hooks share the same resolution. |
 | `AGENTIC_BRAIN_GIT_DIR` | `~/.agentic-brain-git` | External Git metadata directory used by `scripts/brain-snapshot.{ps1,sh}` (keeps `.git/` out of Google Drive / OneDrive). |
 
-### What's new in v2.5
-- **Portable config + `scripts/setup.mjs`**: `node scripts/setup.mjs doctor` (vault + origin, Node, double wiring, read-guard alignment, external Git, `.git` inside cloud vaults); `setup` is a dry run, `--apply` is idempotent and backs up first.
-- **Anti-duplication**: `brain_write` creating a *new* note appends up to 3 `similar_existing_pages` (`path`,`title`,`score`) from the same project / `02-Knowledge/`.
-- **Freshness**: frontmatter `expires_at: YYYY-MM-DD` and `status: stale` → lint `expired_notes` / `stale_notes`; search ranks them down (×0.6) and tags `[stale]` / `[expired]`. `source_files` (`path` + `commit`) → lint-only `code_stale`; unresolvable repo/git → separate `source_unknown` (never a false positive). Local repo comes from the `_INDEX.md` *Local Path* column or `config.json` `repos`.
-- **Hooks**: `agentic-brain-session-start.cjs` emits a 2–3 line reminder only when the cwd matches an active project (silent otherwise).
-- **Claude Code plugin**: [`plugins/claude-code/`](plugins/claude-code/README.md) (MCP + SessionStart + Read guard + PreCompact). The tool schema is unchanged: 4 tools, 2668 chars (~667 tokens).
+## ✨ What's New in v2.5
+
+- **Portable config + `scripts/setup.mjs`**: shared `resolveVault()` (`AGENTIC_BRAIN_VAULT` → `argv[2]` → `config.json` → `~/Agentic-Brain`) across server and hooks; `node scripts/setup.mjs doctor` checks vault origin, Node version, double MCP wiring, read-guard alignment, external Git, and `.git/` inside cloud vaults; `--plan` previews and `--apply` updates idempotently with timestamped backups.
+- **Anti-duplication (`similar_existing_pages`)**: when `brain_write` creates a *new* note, it appends up to 3 BM25-ranked similar pages (`path`, `title`, `score`) from the same project or `02-Knowledge/`.
+- **Freshness & code-drift checks**: frontmatter `expires_at: YYYY-MM-DD` and `status: stale` report `expired_notes` / `stale_notes` in `lint` and rank down (`×0.6`) with `[stale]` / `[expired]` tags in `brain_search`; `source_files` (`path` + `commit`) checks git drift in `lint`-only `code_stale` (unresolvable repos report `source_unknown`, never false positives).
+- **Conditional `SessionStart` hook**: `templates/hooks/agentic-brain-session-start.cjs` injects a 2–3 line L1 bootstrap hint *only* when `cwd` matches an active project in `_INDEX.md` (**0 tokens** in unrelated repos).
+- **Thin Claude Code plugin**: [`plugins/claude-code/`](plugins/claude-code/README.md) bundles MCP + `SessionStart` + `PreToolUse` read-guard + `PreCompact` while keeping the MCP schema untouched (**4 tools, 2,668 chars / ~667 tokens**).
 
 ---
 
@@ -235,6 +237,7 @@ Rather than adding premature complexity, Agentic-Brain defines **3 clear scaling
 
 | Document | Language | What's Inside |
 | :--- | :---: | :--- |
+| **[plugins/claude-code/README.md](plugins/claude-code/README.md)** | 🇺🇸 EN | Thin Claude Code plugin setup, `AGENTIC_BRAIN_SERVER` cache override, tool namespacing notes, and double-wiring prevention. |
 | **[README.pt-BR.md](docs/README.pt-BR.md)** | 🇧🇷 PT-BR | Complete Portuguese companion README (appendix). |
 | **[INSTALLATION.md](docs/INSTALLATION.md)** | 🇧🇷 PT-BR | Copy-paste setup for all 12 clients (Claude, Gemini, Antigravity, Codex, ChatGPT HTTP/SSE, Grok, Cursor, Windsurf, VS Code, OpenCode, and **Orca Global vs. Per-Bot** + weekly lint automation). |
 | **[USAGE_EXAMPLES.md](docs/USAGE_EXAMPLES.md)** | 🇧🇷 PT-BR | 8 end-to-end workflows (user prompt → MCP JSON call → expected response). |
@@ -248,6 +251,12 @@ Rather than adding premature complexity, Agentic-Brain defines **3 clear scaling
 ```bash
 # Run the full automated suite (isolated temp vaults, never mutates your real vault)
 npm test
+
+# Inspect local environment, vault resolution, hooks & double-wiring (read-only)
+node scripts/setup.mjs doctor
+
+# Preview portable config & hook wiring without modifying files (add --apply to write)
+node scripts/setup.mjs --plan
 
 # Create a fresh local vault
 node scripts/init-vault.mjs ~/Agentic-Brain
